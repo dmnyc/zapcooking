@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { isScrollbarStyling, scopeStylesheet, topLevelStatements } from './scopeCss';
 
 const sidecarCss = readFileSync(
   new URL('../vendor/sidecar/sidecar-styles.css', import.meta.url),
+  'utf8'
+);
+const memeFontsCss = readFileSync(
+  new URL('../vendor/sidecar/meme-fonts.css', import.meta.url),
   'utf8'
 );
 
@@ -58,5 +62,32 @@ describe('scopeStylesheet', () => {
     const dropped = topLevelStatements(sidecarCss).filter(isScrollbarStyling);
     expect(dropped.length).toBe(6);
     expect(out).toContain('.compose-modes');
+  });
+
+  it('hoists all meme-fonts.css @font-face rules out of @scope (.mono-root, .meme-overlay) and keeps Memeify rules', () => {
+    const out = scopeStylesheet(
+      memeFontsCss + '\n' + sidecarCss,
+      '.mono-root, .meme-overlay',
+      isScrollbarStyling
+    );
+    const scopeIdx = out.indexOf('@scope (.mono-root, .meme-overlay) {');
+    expect(scopeIdx).toBeGreaterThan(0);
+    const head = out.slice(0, scopeIdx);
+    const body = out.slice(scopeIdx);
+    const fontFaces = (memeFontsCss.match(/@font-face\b/g) || []).length;
+    expect(fontFaces).toBe(20);
+    expect((head.match(/@font-face\b/g) || []).length).toBe(fontFaces);
+    expect(body).not.toContain('@font-face');
+    expect(body).toContain('.modal-overlay.meme-overlay');
+    expect(body).toContain('.modal.meme-modal');
+    expect(body).toContain('.compose-thumb-meme');
+
+    // Every bundled font referenced by meme-fonts.css exists under static/fonts/meme/.
+    const urls = [...memeFontsCss.matchAll(/url\('\/fonts\/meme\/([^']+)'\)/g)].map((m) => m[1]);
+    expect(urls.length).toBe(fontFaces);
+    for (const file of urls) {
+      const target = new URL(`../../../static/fonts/meme/${file}`, import.meta.url);
+      expect(existsSync(target), `missing font file: static/fonts/meme/${file}`).toBe(true);
+    }
   });
 });

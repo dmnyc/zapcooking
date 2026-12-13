@@ -24,6 +24,7 @@
  */
 import styles from '$lib/vendor/sidecar/sidecar-styles.css?raw';
 import theme from '$lib/vendor/sidecar/zapcooking-theme.css?raw';
+import memeFonts from '$lib/vendor/sidecar/meme-fonts.css?raw';
 import { getCurrentRelays } from '$lib/nostr';
 import { get } from 'svelte/store';
 import { timerSettings, loadTimerSettings, saveTimerSettings } from '$lib/timerSettings';
@@ -37,7 +38,9 @@ import { MONO_DRAFTS_LIST_KEY } from '$lib/monoComposerStore';
 import {
   contentSum,
   draftHasContent,
+  hasStagedMedia,
   listDrafts,
+  loadAllScopedDrafts,
   loadBlanks,
   loadDrafts,
   removeDraft,
@@ -143,7 +146,10 @@ interface EditorApi {
 interface ComposerController {
   createMentionEditor(o: Record<string, unknown>): EditorApi;
   serializeEditor(el: HTMLElement): string;
-  uploadMedia(file: File, pubkey: string): Promise<string>;
+  uploadMedia(file: File, pubkey: string, opts?: { pasted?: boolean; info?: Record<string, unknown> }): Promise<string>;
+  stageMedia(file: File, pubkey: string, opts?: { pasted?: boolean }): Promise<DraftMedia>;
+  finalizeMedia(media: DraftMedia[], pubkey: string): Promise<void>;
+  uploadStagedNow(m: DraftMedia, pubkey: string): Promise<void>;
   checkPastedQuote(q: unknown, revert: () => void): void;
   buildQuoteBlock(
     ref: string,
@@ -160,6 +166,10 @@ interface ComposerController {
   POLL_KIND: number;
 }
 
+interface SidecarMemeifyApi {
+  open(opts: Record<string, unknown>): Promise<unknown>;
+}
+
 interface MountOptions {
   tab?: MonoTab;
   live?: boolean;
@@ -170,6 +180,9 @@ interface MountOptions {
   /** Draw a close button at the end of the head row (the modal's own X is
    * off, so there is one close button and it sits in the content column). */
   onClose?: () => void;
+  /** Pause/resume the parent modal's Escape & Tab trap while a stacked overlay
+   * (Memeify) is open above it. */
+  onModalSuspend?: (suspended: boolean) => void;
   onTabChange?: (tab: MonoTab) => void;
 }
 
@@ -184,6 +197,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   // when the picker is built, and without it the picker never opens.
   await import('$lib/vendor/sidecar/emoji-data.js');
   await import('$lib/vendor/sidecar/composer-core.js');
+  await import('$lib/vendor/sidecar/memeify.js');
   let currentTab: MonoTab = opts.tab || 'notes';
   let posting = false;
   const allRelays = getCurrentRelays();
@@ -193,13 +207,16 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   const SidecarCore = (window as unknown as {
     SidecarCore: {
       installComposer: (d: Record<string, unknown>) => ComposerController & Record<string, unknown>;
+      icon: (name: string) => SVGElement;
       removeUrlFromEditor: (el: HTMLElement, url: string) => void;
       urlIsVideo: (url: string) => boolean;
       quoteEntriesFromPaste: (plain: string, media: unknown[]) => unknown[];
+      takeTrailingQuote: (text: string, media: unknown[]) => { head: string; quotes: DraftMedia[] };
       linkBareRefs(text: string, NT: unknown): string;
       proseWithQuotes(prose: string, media: unknown[]): string;
       noteBodyTags(prose: string, NT: unknown, threadTags: unknown[]): { p: string[][]; q: string[][]; t: string[][] };
       composeNoteContent: (text: string, media: unknown[]) => string;
+      previewNoteContent: (text: string, media: unknown[]) => string;
       // On the core itself, not the installed controller: it takes its pool
       // as an argument rather than reading deps.
       publishToRelays(o: Record<string, unknown>): Promise<PublishReport>;
@@ -210,12 +227,20 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       pollDraftIsPostable(p: unknown): boolean;
       buildPollTags(p: unknown, nowSecs: number, relays: string[]): unknown[];
       POLL_KIND: number;
-      // The strip and its ALT editor, the same builders Sidecar's own
-      // composer seats under its thumbnails.
+      // The strip and its ALT editor, the same builders the core seats under thumbnails.
       buildAltEditorRow(o: {
-        url?: string; isVideo?: boolean; alt?: string; count?: number;
+        url?: string; localId?: string; isVideo?: boolean; alt?: string; count?: number;
         onChange?: (v: string) => void; onSave?: (v: string) => void;
       }): HTMLElement & { flushPending?: () => void };
+      buildMediaDrawer(
+        getMedia: () => DraftMedia[],
+        opts?: {
+          getText?: () => string;
+          onUploadNow?: (m: DraftMedia) => Promise<void>;
+          onMemeify?: (m: DraftMedia) => void;
+          onMoveQuote?: () => void;
+        }
+      ): { wrap: HTMLElement; drawer: HTMLElement; sync(): void };
       imetaTagsForMedia(media: unknown[]): string[][];
       capAltText(s: string): string;
       normalizeAltBreaks(s: string): string;
@@ -223,12 +248,33 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       moveQuoteEntry(media: unknown[], index: number, dir: number): DraftMedia[];
       buildAttachmentsLabel(
         count: number,
-        ctl: { urls: string[]; canUp?: boolean; canDown?: boolean; onUp?: () => void; onDown?: () => void }
+        ctl: {
+          urls?: string[];
+          items?: DraftMedia[];
+          canUp?: boolean;
+          canDown?: boolean;
+          onUp?: () => void;
+          onDown?: () => void;
+          onUploadNow?: (m: DraftMedia) => Promise<void>;
+          onMemeify?: (m: DraftMedia) => void;
+        }
       ): { label: HTMLElement; list: HTMLElement };
       canMovePicture(media: unknown[], i: number, dir: number): boolean;
       pictureCount(media: unknown[]): number;
       replaceMedia(media: unknown[], next: unknown[]): void;
       addMedia(media: unknown[], entry: unknown): void;
+      isStagedSlot(m: unknown): boolean;
+      isMemeableSlot(m: unknown): boolean;
+      isStagedUploading(localId?: string): boolean;
+      hasStaged(media: unknown[]): boolean;
+      missingStagedMedia(media: unknown[]): Promise<unknown[]>;
+      fillStagedThumb(el: HTMLImageElement, cell: HTMLElement | null, m: unknown): boolean;
+      markStagedMissing(cell: HTMLElement | null): void;
+      discardStaged(media: unknown[]): Promise<void>;
+      sweepStagedOnce(readDrafts: () => unknown): Promise<number>;
+      readStagedMeme(m: unknown): Promise<Record<string, unknown> | null>;
+      saveStagedMeme(m: unknown, rendered: unknown): Promise<void>;
+      clearStagedMeme(m: unknown): Promise<void>;
       videoThumbCover(url: string): HTMLElement;
       primeVideoThumb(el: HTMLVideoElement, cell: HTMLElement): void;
       readVideoMeta(file: File): Promise<{ mime?: string; dim?: string }>;
@@ -238,6 +284,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       relTime(ts: number): string;
     };
   }).SidecarCore;
+  const SidecarMemeify = (window as unknown as { SidecarMemeify?: SidecarMemeifyApi }).SidecarMemeify;
   const composer = SidecarCore.installComposer(deps) as ComposerController;
   // GIF search goes through the app's proxy and key, as the old picker's did.
   const releaseGifRoute = routeGifSearchThroughApp();
@@ -547,13 +594,32 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     .compose-name { font-size: 13.5px; }
     .compose-editor { min-height: 260px; }
     .compose-sheet:has(.poll-editor:not(.hidden)) .compose-editor { min-height: 120px; }
+    .compose-sheet.mono-previewing .compose-media-note,
+    .compose-sheet:not([data-tab="notes"]) .compose-media-note { display: none; }
+    /* Memeify overlay mounts on document.body (outside the transformed modal
+       dialog) and joins this @scope via .meme-overlay. z-index 10000 with
+       later DOM order stacks above Modal.svelte (10000) and below toasts (10001). */
+    :scope.modal-overlay.meme-overlay {
+      z-index: 10000;
+      font-family: var(--font-ui);
+      color: var(--text);
+    }
+    :scope.meme-overlay .modal.meme-modal {
+      max-width: 600px;
+      padding: 20px;
+      gap: 12px;
+    }
+    @media (max-width: 520px) {
+      :scope.meme-overlay .modal.meme-modal { padding: 14px; gap: 10px; }
+    }
   `;
-  // Sidecar's defaults (its :root, now :scope) land on the root element;
-  // the theme on the page element inside it overrides them with this
-  // app's palette.
+  // Defaults (:root, now :scope) land on both .mono-root and .meme-overlay;
+  // [data-theme="zapcooking"] on the page element and Memeify overlay
+  // overrides them with this app's active palette. @font-face declarations
+  // from meme-fonts.css are hoisted out of @scope automatically.
   styleEl.textContent = scopeStylesheet(
-    styles + '\n' + theme + '\n' + monoStyles,
-    '.mono-root',
+    memeFonts + '\n' + styles + '\n' + theme + '\n' + monoStyles,
+    '.mono-root, .meme-overlay',
     isScrollbarStyling
   );
   const root = document.createElement('div');
@@ -836,7 +902,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     editorApi.setText(d ? d.text : '');
     media.length = 0;
     if (d && d.kind === 'note') {
-      media.push(...(d.media as { url: string; isVideo?: boolean }[]));
+      media.push(...d.media.map((m) => ({ ...m })));
       for (const m of media) if (m) dockSeen.add(m);
     }
     pollDraft = d && d.poll ? JSON.parse(JSON.stringify(d.poll)) : null;
@@ -1103,7 +1169,9 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
           ? d.relay.sum === contentSum(d)
             ? 'synced'
             : 'stale'
-          : 'pending';
+          : hasStagedMedia(d.media)
+            ? 'device'
+            : 'pending';
       row(
         d.kind === 'poll' ? 'Poll' : 'Note',
         d.text || (d.poll ? d.poll.options.filter(Boolean).join(' / ') : ''),
@@ -1115,6 +1183,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
           closeDraftsPane();
         },
         () => {
+          void SidecarCore.discardStaged(d.media);
           const r = removeDraft(loadDrafts(), loadBlanks(), d.id);
           storeDrafts(r.all, r.blanks);
           if (parked.notes === d.id) parked.notes = null;
@@ -1210,20 +1279,107 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     activeId = latest ? latest.id : null;
     if (latest) {
       editorApi.setText(latest.text);
-      if (latest.kind === 'note') media.push(...(latest.media as { url: string; isVideo?: boolean }[]));
+      if (latest.kind === 'note') media.push(...latest.media.map((m) => ({ ...m })));
       pollDraft = latest.poll ? JSON.parse(JSON.stringify(latest.poll)) : null;
     }
     renderThumbs();
     refreshPostState();
   }
 
-  // ── media strip ──────────────────────────────────────────────
+  // ── media strip ───────────────────────────────────────────────
   // Sidecar's strip (compose.js renderThumbs), on this app's icons: each
-  // thumb wears the ALT chip (top left), the remove disc (top right) and,
-  // with more than one picture, steppers and drag to reorder. The order on
-  // the strip is the order the URLs are appended to the note.
+  // thumb wears the ALT chip (top left), the Memeify pill (bottom left on
+  // staged pictures), the remove disc (top right) and, with more than one
+  // picture, steppers and drag to reorder. The order on the strip is the
+  // order the URLs are appended to the note.
   let altRow: (HTMLElement & { flushPending?: () => void }) | null = null;
   let altIndex = -1; // the slot the open row edits, so its own chip shuts it
+
+  async function uploadPictureNow(m: DraftMedia) {
+    errEl.textContent = '';
+    try {
+      await composer.uploadStagedNow(m, me());
+    } catch (e) {
+      errEl.replaceChildren(...SidecarCore.uploadErrorParts(e));
+      showToast('error', (e as Error)?.message || 'Could not upload the picture.');
+      throw e;
+    } finally {
+      saveNow();
+    }
+    paintCount();
+    renderThumbs();
+    refreshPostState();
+  }
+
+  async function openMemeifyFor(i: number) {
+    const m = media[i];
+    if (!m || !SidecarCore.isMemeableSlot(m) || !SidecarMemeify) return;
+    if (SidecarCore.isStagedUploading(m.localId)) return;
+    closeAltEditor();
+    const data = await SidecarCore.readStagedMeme(m);
+    if (!data) {
+      showToast('error', 'This picture is no longer saved in this browser. Remove it, or add it again.');
+      renderThumbs();
+      return;
+    }
+    // Memeify appends div.modal-overlay.meme-overlay directly to document.body.
+    // Stamp data-theme="zapcooking" before first paint so zapcooking-theme.css
+    // tokens apply inside @scope (.mono-root, .meme-overlay), and suspend the
+    // parent modal's Escape/Tab trap while Memeify is open above it.
+    const stampOverlay = (node: Node) => {
+      if (node instanceof HTMLElement && node.classList.contains('meme-overlay')) {
+        node.setAttribute('data-theme', 'zapcooking');
+      }
+    };
+    const observer = new MutationObserver((mutations) => {
+      for (const mut of mutations) mut.addedNodes.forEach(stampOverlay);
+    });
+    observer.observe(document.body, { childList: true });
+    opts.onModalSuspend?.(true);
+    try {
+      await SidecarMemeify.open({
+        ...data,
+        onApply: async (rendered: unknown) => {
+          await SidecarCore.saveStagedMeme(m, rendered);
+          draftSaveSoon();
+          paintCount();
+          renderThumbs();
+        },
+        onReset: async () => {
+          await SidecarCore.clearStagedMeme(m);
+          draftSaveSoon();
+          paintCount();
+          renderThumbs();
+        }
+      });
+    } catch (e) {
+      showToast('error', (e as Error)?.message || 'Could not decode the image.');
+    } finally {
+      observer.disconnect();
+      opts.onModalSuspend?.(false);
+    }
+  }
+
+  const mediaDrawer = SidecarCore.buildMediaDrawer(() => media, {
+    getText: () => editorApi.getText(),
+    onUploadNow: uploadPictureNow,
+    onMemeify: (slot) => {
+      const idx = media.indexOf(slot);
+      if (idx >= 0) void openMemeifyFor(idx);
+    },
+    onMoveQuote: () => {
+      const { head, quotes } = SidecarCore.takeTrailingQuote(editorApi.getText(), media);
+      if (!quotes.length) return;
+      editorApi.setText(head);
+      editorApi.sync();
+      media.push(...quotes);
+      draftSaveSoon();
+      paintCount();
+      renderThumbs();
+      refreshPostState();
+    }
+  });
+  thumbsEl.after(mediaDrawer.wrap);
 
   function closeAltEditor(flush = true) {
     if (altRow) {
@@ -1239,7 +1395,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
 
   function openAltEditor(i: number) {
     const m = media[i];
-    if (!m || !m.url) return;
+    if (!m || (!m.url && !SidecarCore.isStagedSlot(m))) return;
     if (altRow && altIndex === i) {
       closeAltEditor();
       return;
@@ -1259,6 +1415,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     };
     altRow = SidecarCore.buildAltEditorRow({
       url: m.url,
+      localId: m.localId,
       isVideo: !!m.isVideo,
       alt: m.alt,
       count: 1, // the row edits one picture: "Save description"
@@ -1268,7 +1425,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         saveAltInto(i, value);
       }
     });
-    thumbsEl.after(altRow);
+    mediaDrawer.wrap.after(altRow);
     (altRow.querySelector('textarea') as HTMLTextAreaElement | null)?.focus();
   }
 
@@ -1294,7 +1451,9 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   function renderThumbs() {
     // A slot the open row was editing may be gone (a draft swapped in, a
     // post sent): close it without writing anywhere.
-    if (altIndex >= 0 && !media[altIndex]?.url) closeAltEditor(false);
+    if (altIndex >= 0 && !media[altIndex]?.url && !SidecarCore.isStagedSlot(media[altIndex])) {
+      closeAltEditor(false);
+    }
     thumbsEl.innerHTML = '';
     const pics = SidecarCore.pictureCount(media);
     let dragFrom = -1;
@@ -1312,7 +1471,12 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     const picturesGroup =
       qi >= 0 && pics > 0
         ? SidecarCore.buildAttachmentsLabel(pics, {
-            urls: media.map((x) => x && x.url).filter((u): u is string => !!u),
+            items: media.filter((x) => x && !x.quote),
+            onUploadNow: uploadPictureNow,
+            onMemeify: (slot) => {
+              const idx = media.indexOf(slot);
+              if (idx >= 0) void openMemeifyFor(idx);
+            },
             canUp: qi === 0,
             canDown: qi > 0,
             onUp: () => moveQuote(qi, 1),
@@ -1340,7 +1504,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         );
         return;
       }
-      if (!m || !m.url) return;
+      if (!m || (!m.url && !SidecarCore.isStagedSlot(m))) return;
       if (picturesGroup && i === firstPicture) thumbsEl.append(picturesGroup.label);
       const cell = document.createElement('div');
       cell.className = 'compose-thumb';
@@ -1353,11 +1517,15 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         (shown as HTMLImageElement).referrerPolicy = 'no-referrer';
         (shown as HTMLImageElement).alt = m.alt || '';
       }
-      shown.src = m.url;
+      if (!SidecarCore.fillStagedThumb(shown as HTMLImageElement, cell, m)) {
+        shown.src = m.url!;
+        shown.addEventListener('error', () => cell.classList.add('is-broken'));
+      } else {
+        shown.addEventListener('error', () => SidecarCore.markStagedMissing(cell));
+      }
       shown.draggable = false;
-      shown.addEventListener('error', () => cell.classList.add('is-broken'));
       cell.append(shown);
-      if (m.isVideo) {
+      if (m.isVideo && m.url) {
         cell.append(SidecarCore.videoThumbCover(m.url));
         SidecarCore.primeVideoThumb(shown as HTMLVideoElement, cell);
       }
@@ -1404,6 +1572,21 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       alt.addEventListener('click', () => openAltEditor(i));
       cell.append(alt);
 
+      if (SidecarCore.isMemeableSlot(m) && SidecarMemeify) {
+        const memeLabel = m.memed ? 'Edit meme text' : 'Memeify';
+        const memeBtn = document.createElement('button');
+        memeBtn.type = 'button';
+        memeBtn.className = 'compose-thumb-meme' + (m.memed ? ' has-meme' : '');
+        memeBtn.title = memeLabel;
+        memeBtn.setAttribute('aria-label', memeLabel);
+        const sep = document.createElement('span');
+        sep.className = 'compose-thumb-meme-sep';
+        sep.setAttribute('aria-hidden', 'true');
+        memeBtn.append(SidecarCore.icon('type'), sep, SidecarCore.icon('crop'));
+        memeBtn.addEventListener('click', () => void openMemeifyFor(i));
+        cell.append(memeBtn);
+      }
+
       // Drag never fires on touch, and a keyboard has none: the steppers
       // are the reorder both can reach. The ends hide theirs.
       if (pics > 1) {
@@ -1415,7 +1598,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
             reorder(SidecarCore.movePicture(media, i, i + 1))));
       }
       cell.append(thumbButton('compose-thumb-x', 'Remove', TrashIcon, () => {
-        media.splice(i, 1);
+        const [gone] = media.splice(i, 1);
+        if (gone) void SidecarCore.discardStaged([gone]);
         closeAltEditor(false); // the row edits a slot that no longer exists
         draftSaveSoon();
         renderThumbs();
@@ -1425,10 +1609,11 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       thumbsEl.appendChild(cell);
       if (picturesGroup && i === lastPicture) thumbsEl.append(picturesGroup.list);
     });
-    // The open row follows the strip it belongs to, but is only moved when it
-    // is out of place: moving a node blurs it, and the autosave repaints the
+    mediaDrawer.sync();
+    // The open row follows the drawer it belongs under, but is only moved when
+    // it is out of place: moving a node blurs it, and the autosave repaints the
     // strip mid-sentence.
-    if (altRow && thumbsEl.nextElementSibling !== altRow) thumbsEl.after(altRow);
+    if (altRow && mediaDrawer.wrap.nextElementSibling !== altRow) mediaDrawer.wrap.after(altRow);
     paintDockStrip();
   }
 
@@ -1438,7 +1623,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     dockStripEl.replaceChildren();
     const stripShowing = footEl.classList.contains('has-dock-strip');
     for (const m of media) {
-      if (!m || (!m.quote && !m.url && !(m as { file?: unknown }).file)) continue;
+      if (!m || (!m.quote && !m.url && !SidecarCore.isStagedSlot(m))) continue;
       const tile = document.createElement('span');
       tile.className = 'mono-dock-tile' + (m.quote ? ' is-quote' : '');
       if (m.quote) {
@@ -1450,10 +1635,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         img.referrerPolicy = 'no-referrer';
         img.alt = '';
         img.draggable = false;
-        const fillStaged = (SidecarCore as Record<string, unknown>).fillStagedThumb as
-          | ((img: HTMLImageElement, cell: HTMLElement | null, item: unknown) => boolean)
-          | undefined;
-        if ((!fillStaged || !fillStaged(img, null, m)) && m.url) img.src = m.url;
+        if (!SidecarCore.fillStagedThumb(img, null, m) && m.url) img.src = m.url;
         tile.append(img);
       }
       if (stripShowing && !dockSeen.has(m)) tile.classList.add('is-new');
@@ -1466,8 +1648,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     }
   }
 
-  // The strip's placeholders while files go up: one striped cell per file,
-  // so the space the picture will take is held from the first moment.
+  // The strip's placeholders while video files go up: one striped cell per
+  // file, so the space the attachment will take is held from the first moment.
   function uploadingCell(file: File) {
     const cell = document.createElement('div');
     cell.className = 'compose-thumb mono-thumb-uploading';
@@ -1483,44 +1665,59 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     }
     const label = document.createElement('span');
     label.className = 'mono-thumb-uploading-label';
-    label.textContent = 'Uploading…';
+    label.textContent = 'Uploading\u2026';
     cell.append(label);
     return cell;
   }
 
-  async function uploadFiles(files: File[]) {
+  async function uploadFiles(files: File[], { pasted = false } = {}) {
     const pubkey = deps.activePubkey() as string;
     errEl.textContent = '';
-    uploadsInFlight++;
-    // The whole Media button sweeps, as in Sidecar: stripes in the accent
-    // running across it, so it reads busy rather than unavailable.
-    segs.camera.classList.add('is-uploading');
-    segs.camera.disabled = true;
-    const pending = files.map(uploadingCell);
-    thumbsEl.append(...pending);
-    refreshPostState();
+    let added = 0;
     try {
-      for (const [n, file] of files.entries()) {
-        // The file is read for its type and size while it goes up.
-        const [url, meta] = await Promise.all([
-          composer.uploadMedia(file, pubkey),
-          SidecarCore.readVideoMeta(file)
-        ]);
-        pending[n].remove();
-        SidecarCore.addMedia(media, { url, isVideo: file.type.startsWith('video/'), ...meta });
-        renderThumbs();
-        thumbsEl.append(...pending.slice(n + 1));
+      for (const file of files) {
+        // Pictures are prepared and kept in this browser until Post (stageMedia),
+        // so one removed, edited in Memeify, or never posted leaves nothing on Blossom.
+        if (file.type.startsWith('image/')) {
+          SidecarCore.addMedia(media, await composer.stageMedia(file, pubkey, { pasted }));
+          added++;
+          renderThumbs();
+          refreshPostState();
+          paintCount();
+          continue;
+        }
+        // Videos still upload immediately with the striped Media button and placeholder.
+        uploadsInFlight++;
+        segs.camera.classList.add('is-uploading');
+        segs.camera.disabled = true;
+        const placeholder = uploadingCell(file);
+        thumbsEl.append(placeholder);
+        refreshPostState();
+        try {
+          const info: Record<string, unknown> = {};
+          const [url, meta] = await Promise.all([
+            composer.uploadMedia(file, pubkey, { pasted, info }),
+            SidecarCore.readVideoMeta(file)
+          ]);
+          placeholder.remove();
+          SidecarCore.addMedia(media, { url, isVideo: file.type.startsWith('video/'), ...info, ...meta });
+          added++;
+          renderThumbs();
+        } finally {
+          placeholder.remove();
+          uploadsInFlight--;
+          if (!uploadsInFlight) {
+            segs.camera.classList.remove('is-uploading');
+            segs.camera.disabled = false;
+          }
+        }
       }
-      draftSaveSoon();
     } catch (e) {
       errEl.replaceChildren(...SidecarCore.uploadErrorParts(e));
+      showToast('error', (e as Error)?.message || 'Could not attach that file.');
     } finally {
-      pending.forEach((c) => c.remove());
-      uploadsInFlight--;
-      if (!uploadsInFlight) {
-        segs.camera.classList.remove('is-uploading');
-        segs.camera.disabled = false;
-      }
+      if (added > 0) draftSaveSoon();
+      renderThumbs();
       refreshPostState();
       paintCount();
     }
@@ -1591,6 +1788,34 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     return null;
   }
 
+  async function uploadStagedFirst(): Promise<boolean> {
+    const n = media.filter((m) => SidecarCore.isStagedSlot(m)).length;
+    posting = true;
+    postLabel.textContent = n === 1 ? 'Uploading picture\u2026' : `Uploading ${n} pictures\u2026`;
+    refreshPostState();
+    errEl.textContent = '';
+    let ok = true;
+    try {
+      await composer.finalizeMedia(media, me());
+    } catch (e) {
+      ok = false;
+      const err = e as { uploadFailed?: boolean; stagedMissing?: boolean; message?: string };
+      if (err && (err.uploadFailed || err.stagedMissing)) {
+        errEl.replaceChildren(...SidecarCore.uploadErrorParts(e));
+      } else {
+        errEl.textContent = err?.message || 'Could not upload the pictures.';
+      }
+    } finally {
+      saveNow();
+      renderThumbs();
+      posting = false;
+      postLabel.textContent = postLabelText();
+      refreshPostState();
+      paintCount();
+    }
+    return ok;
+  }
+
   async function onPost() {
     if (posting || checkingPost) return;
     if (repeatAsked !== null && Date.now() < repeatHoldUntil) return;
@@ -1607,6 +1832,12 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     }
     // An http:// link holds the first press (createHttpOffer); the next posts it as is.
     if (editorApi.holdForHttp(postLabelText())) return;
+    // A staged picture missing from IndexedDB stops Post before countdown or upload.
+    if (currentTab === 'notes' && (await SidecarCore.missingStagedMedia(media)).length) {
+      errEl.textContent = 'A picture in this post is no longer saved in this browser. Remove it, or add it again.';
+      renderThumbs();
+      return;
+    }
     // Ask once before posting the same note again within 15 minutes.
     checkingPost = true;
     let fp = '';
@@ -1637,6 +1868,9 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         return;
       }
     }
+    // Staged pictures upload before the countdown so the countdown is the final wait
+    // and any upload failure stays in the editor with uploaded URLs preserved.
+    if (currentTab === 'notes' && SidecarCore.hasStaged(media) && !(await uploadStagedFirst())) return;
     pendingFingerprint = fp;
     clearRepeatAsked();
     errEl.textContent = '';
@@ -1681,6 +1915,14 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       return;
     }
     const asPoll = currentTab === 'polls' && !!pollDraft;
+    // Fail closed if any staged picture was added after onPost began.
+    if (!asPoll && SidecarCore.hasStaged(media)) {
+      if (!(await uploadStagedFirst())) return;
+      if (SidecarCore.hasStaged(media)) {
+        errEl.textContent = 'A picture in this post could not be uploaded. Try again.';
+        return;
+      }
+    }
     // One mine at a time: the miner keeps a single worker, and a second
     // post would wait unseen behind the first.
     if (powBits !== null && get(miningOp)) {
@@ -1899,6 +2141,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       draftSaveSoon();
       refreshPostState();
       paintCount();
+      mediaDrawer.sync();
     },
     onAttachUrl: (url: string) => {
       SidecarCore.removeUrlFromEditor(editorApi.editor, url);
@@ -1912,12 +2155,12 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     onNotice: (msg: string) => {
       if (msg) showToast('error', msg);
     },
-    onFiles: (files: File[]) => {
+    onFiles: (files: File[], info?: { pasted?: boolean }) => {
       const uploadable = files.filter(
         (f) => f.type.startsWith('image/') || f.type.startsWith('video/')
       );
       if (!uploadable.length) return;
-      void uploadFiles(uploadable);
+      void uploadFiles(uploadable, { pasted: !!info?.pasted });
     },
     onPasteText: (plain: string) => {
       const quotes = SidecarCore.quoteEntriesFromPaste(plain, media);
@@ -2398,7 +2641,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         const body = document.createElement('div');
         body.className = 'preview-body';
         preview.appendChild(body);
-        composer.renderNotePreview(body, SidecarCore.composeNoteContent(editorApi.getText(), media));
+        composer.renderNotePreview(body, SidecarCore.previewNoteContent(editorApi.getText(), media));
       } else {
         const note = document.createElement('p');
         note.style.cssText = 'color:var(--muted,#999);font-size:13px;padding:12px 4px';
@@ -2654,6 +2897,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
 
   // ── boot ─────────────────────────────────────────────────────
   restoreSavedDraft();
+  void SidecarCore.sweepStagedOnce(() => loadAllScopedDrafts());
   // The draft on screen is a poll (options filled in): it opens where it
   // was being written, not on Notes with its poll out of sight.
   setPane(currentTab);

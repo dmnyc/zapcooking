@@ -4,7 +4,10 @@ import { ZAP_COOKING_HANDLER_ADDRESS } from './nip89';
 import {
   writeDraft,
   removeDraft,
+  draftHasContent,
+  hasStagedMedia,
   needsPush,
+  needsDecrypt,
   contentSum,
   liveWraps,
   mergeRemote,
@@ -12,6 +15,7 @@ import {
   parseInner,
   createDraftSync,
   loadDrafts,
+  loadAllScopedDrafts,
   loadBlanks,
   storeDrafts,
   newDraftId,
@@ -40,13 +44,22 @@ let store: Map<string, string>;
 beforeEach(() => {
   store = new Map();
   (globalThis as any).localStorage = {
+    get length() {
+      return store.size;
+    },
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
     getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
     setItem: (k: string, v: string) => void store.set(k, String(v)),
     removeItem: (k: string) => void store.delete(k)
   };
 });
 
-const note = (text: string): DraftFields => ({ kind: 'note', text, media: [], poll: null });
+const note = (text: string, media: DraftFields['media'] = []): DraftFields => ({
+  kind: 'note',
+  text,
+  media,
+  poll: null
+});
 let seq = 0;
 const ids = () => `zapcooking-1-${String(++seq).padStart(6, '0')}`;
 
@@ -468,6 +481,96 @@ describe('sync', () => {
       expect(await createDraftSync(io).sync({ pull: false })).toMatchObject({ pushed: 1 });
       expect(published).toHaveLength(1);
       expect(asked.query).toBe(0);
+    });
+  });
+
+  describe('staged media', () => {
+    const stagedSlot = (localId = 'staged-1', extra: Record<string, unknown> = {}) => ({
+      localId,
+      isVideo: false,
+      mime: 'image/jpeg',
+      name: 'photo.jpg',
+      ...extra
+    });
+
+    it('detects staged media and treats a staged-only draft as having content', () => {
+      expect(hasStagedMedia([])).toBe(false);
+      expect(hasStagedMedia([{ url: 'https://img.example/a.jpg' }])).toBe(false);
+      expect(hasStagedMedia([stagedSlot()])).toBe(true);
+      expect(hasStagedMedia([{ localId: 'staged-1', url: 'https://img.example/a.jpg' }])).toBe(false);
+
+      expect(draftHasContent({ text: '', media: [stagedSlot()], poll: null })).toBe(true);
+      expect(draftHasContent({ text: '', media: [], poll: null })).toBe(false);
+    });
+
+    it('changes contentSum when memeRev increments on a staged picture', () => {
+      const before = contentSum(note('', [stagedSlot('s1')]));
+      const memed = contentSum(note('', [stagedSlot('s1', { memed: true, memeRev: 1 })]));
+      const rememed = contentSum(note('', [stagedSlot('s1', { memed: true, memeRev: 2 })]));
+      expect(memed).not.toBe(before);
+      expect(rememed).not.toBe(memed);
+    });
+
+    it('keeps staged drafts off relays until their pictures are uploaded', async () => {
+      const { io, published } = fakeRelays();
+      io.core = core;
+      const r = writeDraft({}, {}, null, note('Meme draft', [stagedSlot('s1')]), 1000, ids);
+      storeDrafts(r.all, r.blanks);
+      expect(needsPush(r.all[r.id!])).toBe(false);
+
+      const sync = createDraftSync(io);
+      expect(await sync.sync({ pull: false })).toMatchObject({ pushed: 0, failed: 0 });
+      expect(published).toHaveLength(0);
+
+      // Once the picture uploads (localId replaced by url), sync pushes the draft.
+      const uploaded = writeDraft(
+        loadDrafts(),
+        loadBlanks(),
+        r.id,
+        note('Meme draft', [{ url: 'https://img.example/meme.jpg', isVideo: false }]),
+        2000,
+        ids
+      );
+      storeDrafts(uploaded.all, uploaded.blanks);
+      expect(needsPush(uploaded.all[r.id!])).toBe(true);
+      expect(await sync.sync({ pull: false })).toMatchObject({ pushed: 1, failed: 0 });
+      expect(published).toHaveLength(1);
+    });
+
+    it('protects local staged drafts from being overwritten or decrypted over by remote copies', () => {
+      const r = writeDraft({}, {}, null, note('Local with staged', [stagedSlot('s1')]), 1000, ids);
+      const id = r.id!;
+      const localDraft = {
+        ...r.all[id],
+        relay: { d: id, k: 1, at: 100, sum: 'older-sum' }
+      };
+      const all: DraftMap = { [id]: localDraft };
+
+      expect(needsDecrypt({ d: id, at: 200 }, all, {}, {}, 300_000)).toBe(false);
+      const merged = mergeRemote(all, {}, [
+        { d: id, k: 1, at: 200, fields: note('Remote edit') }
+      ]);
+      expect(merged.all[id].text).toBe('Local with staged');
+      expect(hasStagedMedia(merged.all[id].media)).toBe(true);
+    });
+
+    it('collects drafts across all account scopes for orphan sweeps', () => {
+      const acctA = 'a'.repeat(64);
+      const acctB = 'b'.repeat(64);
+      useDraftScope(acctA);
+      const rA = writeDraft({}, {}, null, note('A', [stagedSlot('a-staged')]), 1000, ids);
+      storeDrafts(rA.all, rA.blanks);
+
+      useDraftScope(acctB);
+      const rB = writeDraft({}, {}, null, note('B', [stagedSlot('b-staged')]), 2000, ids);
+      storeDrafts(rB.all, rB.blanks);
+
+      const combined = loadAllScopedDrafts();
+      const localIds = Object.values(combined).flatMap((d) =>
+        (d.media || []).map((m) => m.localId).filter(Boolean)
+      );
+      expect(localIds).toContain('a-staged');
+      expect(localIds).toContain('b-staged');
     });
   });
 });
