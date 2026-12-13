@@ -39,6 +39,10 @@
   --orange: #ea772f;
   --amber: #f4a64b;
   --gold: #cba14e;
+  /* The keyboard focus ring (see :focus-visible below). Set here, on the root, so it is
+     worked out once from the theme the page wears: a theme card in the gallery carries
+     its own theme's --gold, and its ring, drawn on the page around it, must not. */
+  --focus: var(--gold);
   /* The wallet balance, split out of --gold so a theme can make the number louder than
      the ink. --gold is a `color:` in 39 rules, most of them small text that has to clear
      4.5:1; the balance is 40px/700 (24px/700 compact and pinned), which is WCAG large
@@ -126,6 +130,18 @@
   --panel-translate-y: 28px;
   --panel-blur: 2px;
   --panel-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  --badge-slide-dur: 260ms;
+  --badge-pop-dur: 500ms;
+  --badge-pop-close-dur: 180ms;
+  --badge-fade-dur: 400ms;
+  --badge-fade-close-dur: 180ms;
+  --badge-blur: 2px;
+  --badge-offset-x: -8.2px;
+  --badge-offset-y: 12.4px;
+  --badge-slide-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --badge-pop-ease: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --badge-close-ease: cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 * { box-sizing: border-box; }
@@ -352,12 +368,18 @@ textarea.autosize { max-height: calc(45vh / var(--panel-zoom, 1)); overflow-y: a
 /* Explicit dark colors for the native option popup — belt-and-suspenders for
    platforms that draw options with the system theme regardless of color-scheme. */
 select option, select optgroup { background-color: var(--bg-2); color: var(--text); }
-input::placeholder, textarea::placeholder { color: var(--faint); }
+/* --placeholder for a theme whose --faint is too quiet to read as text (Industria, Cast Iron). */
+input::placeholder, textarea::placeholder { color: var(--placeholder, var(--faint)); }
 input:focus, select:focus, textarea:focus {
   outline: none;
   border-color: var(--gold-soft);
   box-shadow: 0 0 0 3px var(--focus-ring, rgba(203, 161, 78, 0.16));
 }
+/* The halo above is the field's look; the ring is what finds it (see the button ring
+   below). It hugs the border, where the eye already looks for a field's edge. A checkbox
+   is too small to hug, so its ring stands off like a button's. */
+input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
+input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline-offset: 2px; }
 
 /* The plaintext an app is asking Sidecar to encrypt (#305). Marked rather than shown
    plainly: the point of the line is that this text is about to become unreadable to
@@ -427,7 +449,7 @@ input:focus, select:focus, textarea:focus {
 .pin-indicator.ok, .pin-indicator.bad { display: flex; }
 .pin-indicator.ok { color: var(--success); }
 .pin-indicator.bad { color: var(--red); }
-.primary:disabled { opacity: 0.4; cursor: default; box-shadow: none; filter: none; }
+.primary:disabled, .secondary:disabled, .danger:disabled, .lav-btn:disabled, .ghost:disabled { opacity: 0.4; cursor: default; box-shadow: none; filter: none; }
 /* A payment button over the most Sidecar pays: drawn as unavailable, the reason under it. */
 .primary[aria-disabled="true"], .secondary[aria-disabled="true"] { opacity: 0.4; cursor: default; box-shadow: none; filter: none; }
 
@@ -448,6 +470,8 @@ input:focus, select:focus, textarea:focus {
   border-radius: 8px;
 }
 @keyframes sk-shimmer { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
+/* Still, with reduced motion: the gray shapes alone say something is on its way. */
+@media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
 .sk-banner { width: 100%; height: 104px; border-radius: 14px; }
 .sk-avatar { width: 68px; height: 68px; border-radius: 50%; margin-top: -34px; border: 3px solid var(--bg); }
 .sk-line { height: 13px; margin-top: 10px; }
@@ -497,6 +521,48 @@ input:focus, select:focus, textarea:focus {
 }
 .lud16-sync-title { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-family: var(--font-display); font-weight: 700; line-height: 22.5px; font-size: calc(15px * var(--display-scale, 1)); color: var(--text); }
 .lud16-sync-title .lud16-sync-bolt { width: 16px; height: 16px; color: var(--gold); flex-shrink: 0; }
+/* The same card for an account with no relay list (renderNip65Section), its mark the relay wifi. */
+.nip65-starter-card .lud16-sync-title svg, .nip65-watch-card .lud16-sync-title svg { width: 16px; height: 16px; color: var(--gold); flex-shrink: 0; }
+.nip65-starter-card, .nip65-watch-card { margin: 0 0 20px; padding: 16px; }
+.nip65-starter-card .lud16-sync-msg, .nip65-watch-card .lud16-sync-msg { margin-bottom: 14px; text-wrap: pretty; }
+/* The relay's address is the title: long ones wrap rather than run under the icon. */
+.nip65-watch-card .lud16-sync-title span { min-width: 0; overflow-wrap: anywhere; }
+/* "1 of 3": a count, so a capsule (as the tab counts are), tinted from the title's ink. */
+.nip65-watch-card .lud16-sync-title .nip65-watch-count {
+  flex-shrink: 0; margin-inline-start: auto; padding: 0 7px; border-radius: 999px;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  font-size: 11px; font-weight: 700; line-height: 18px; white-space: nowrap;
+}
+.nip65-watch-count[hidden] { display: none; }
+.nip65-setting > .hint { text-wrap: pretty; }
+.nip65-status:empty { display: none; }
+/* No relays (nothing published yet): the card says so, and an empty frame would draw its
+   borders as a stray line (a keyline with a drop shadow in Ben Day). */
+.nip65-list:empty { display: none; }
+/* "Not published yet  Publish": the action is a <button> styled as the wallet backup line's. */
+.nip65-status .explore-link {
+  display: inline; color: inherit; text-decoration: underline; text-align: start;
+  background: none; border: 0; padding: 0; font: inherit; cursor: pointer;
+}
+.nip65-status .explore-link:hover { color: var(--text); }
+.nip65-status .explore-link:disabled { cursor: default; text-decoration: none; }
+/* A text disclosure, not a button style: no .ghost, so no theme draws it as a button. */
+.nip65-setting .nip65-suggest-toggle { display: inline-flex; align-items: center; gap: 6px; margin: 16px 0 6px; padding: 4px 0; background: none; border: none; color: var(--lav); font-size: 13px; font-weight: 600; cursor: pointer; }
+.nip65-setting .nip65-suggest-toggle:hover { color: var(--text); }
+.nip65-suggest-toggle svg { width: 14px; height: 14px; transition: transform 0.15s ease; }
+.nip65-suggest-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+html.reduce-balance-motion .nip65-suggest-toggle svg { transition: none; }
+@media (prefers-reduced-motion: reduce) { .nip65-suggest-toggle svg { transition: none; } }
+/* The panel itself is .list.flat (see the relay list): only its spacing is set here. */
+.nip65-suggest.list { margin: 0 0 12px; padding: 4px 10px; }
+.nip65-suggest[hidden] { display: none; }
+.nip65-suggest-row { display: flex; align-items: center; gap: 8px; min-height: 36px; min-width: 0; }
+.nip65-suggest-row + .nip65-suggest-row { border-top: 1px solid var(--border); }
+.nip65-suggest-url { flex: 1; min-width: 0; font-family: var(--font-mono, monospace); font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nip65-suggest-row .icon-btn { flex-shrink: 0; }
+.nip65-suggest .hint { margin: 6px 0; }
+/* Stacked, not side by side: two worded buttons in a 300px card wrap their labels (CLAUDE.md). */
+.nip65-starter-card .lud16-sync-actions { flex-direction: column; align-items: stretch; gap: 4px; }
 .lud16-sync-msg { margin: 0 0 10px; font-size: 13px; line-height: 1.45; color: var(--text-2); }
 .lud16-sync-addr { font-family: var(--font-mono); font-size: 13px; color: var(--gold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 12px; }
 .lud16-sync-actions { display: flex; flex-direction: row; gap: 8px; margin-top: 0; }
@@ -720,9 +786,13 @@ input:focus, select:focus, textarea:focus {
 .advanced[open] summary::before { transform: rotate(90deg); }
 /* separate the Publish button from the PIN field above it */
 #view-profile-edit .actions { margin-top: 18px; }
+/* The clear-profile question takes the Publish button's place, with the same space above. */
+#view-profile-edit .profile-clear-confirm { margin-top: 18px; }
 
-.error { color: var(--red); font-size: 13px; min-height: 18px; margin: 4px 0; }
+.error { color: var(--red); font-size: 13px; min-height: 18px; margin: 4px 0; overflow-wrap: anywhere; }
 .error:empty { display: none; }
+/* Non-destructive notice in an inline feedback slot — warm amber instead of red. */
+.error.warn { color: var(--warn); }
 /* urgent unlock warning as failed attempts near the auto-erase threshold */
 .error.unlock-danger { font-weight: 700; }
 /* A wallet notice isn't a mistake to correct, just an explanation — gold, not red. */
@@ -798,16 +868,16 @@ button { cursor: pointer; }
     inset 0 0 0 1px var(--btn-lav-ring, transparent),
     0 8px 22px var(--btn-lav-shadow, rgba(167, 139, 250, 0.24));
 }
-.lav-btn:hover { filter: brightness(1.05); transform: translateY(-1px); }
-.lav-btn:active { transform: translateY(0); }
+.lav-btn:hover:not(:disabled) { filter: brightness(1.05); transform: translateY(-1px); }
+.lav-btn:active:not(:disabled) { transform: translateY(0); }
 .primary {
   background: linear-gradient(180deg, var(--btn-primary-top, #f29248), var(--btn-primary-mid, var(--orange)) 55%, var(--btn-primary-bot, #d4621f));
   /* Themed: right on amber, unreadable on a cobalt fill. */
   color: var(--btn-primary-text, #1c0c00);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 8px 22px var(--btn-shadow, rgba(234, 119, 47, 0.28));
 }
-.primary:hover { filter: brightness(1.06); transform: translateY(-1px); }
-.primary:active { transform: translateY(0); }
+.primary:hover:not(:disabled) { filter: brightness(1.06); transform: translateY(-1px); }
+.primary:active:not(:disabled) { transform: translateY(0); }
 /* Its own hooks rather than reading --velvet-* directly: a theme that wants its quiet
    buttons tinted differently from its cards can say so without dragging every card, menu
    and well along with it. Defaults are the old values, so the dark themes are unchanged. */
@@ -817,10 +887,10 @@ button { cursor: pointer; }
   border: 1px solid var(--border);
   box-shadow: var(--sheen);
 }
-.secondary:hover { border-color: var(--gold-soft); box-shadow: var(--sheen), 0 0 0 3px rgba(var(--accent-rgb), 0.1); }
+.secondary:hover:not(:disabled) { border-color: var(--gold-soft); box-shadow: var(--sheen), 0 0 0 3px rgba(var(--accent-rgb), 0.1); }
 .secondary.chosen { border-color: var(--orange); color: var(--orange); }
 .ghost { background: transparent; color: var(--muted); }
-.ghost:hover { color: var(--text); }
+.ghost:hover:not(:disabled) { color: var(--text); }
 .danger {
   background: linear-gradient(180deg, #f0566b, #c4344a);
   color: #fff;
@@ -831,7 +901,17 @@ button { cursor: pointer; }
 .setting.danger-zone { margin-top: 30px; padding-top: 22px; border-top: 1px solid rgba(240, 86, 107, 0.3); }
 .setting.danger-zone h3 { color: var(--red); }
 .setting.danger-zone .danger { margin-top: 8px; }
-button:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(var(--accent-rgb), 0.4); }
+/* KEYBOARD FOCUS IS A SOLID RING in the theme's accent ink, 2px clear of the control. It
+   was a 40% glow of --accent-rgb, which measured 1.2 to 2.7:1 against the panel in every
+   theme, under the 3:1 a focus indicator needs. --focus is the theme's --gold, the accent
+   each theme already sets as small text, so it clears 3:1 on its surfaces; a dark bar on a
+   light theme sets its own (Turnstile's). An outline, not a box-shadow, so a theme's own shadows (Ben
+   Day's keylines, the selected theme card's halo) neither hide the ring nor are replaced
+   by it. :where() holds it to one pseudo-class of weight, so a control that places its
+   ring differently (inset in a clipped row, say) still can. */
+:where(button, a[href], summary, [role="button"], [role="tab"], [tabindex]:not([tabindex="-1"])):focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 2px;
+}
 
 .icon-btn {
   background: transparent;
@@ -1034,7 +1114,7 @@ body.panel-narrow .wallet-budgets .item-actions { justify-content: flex-end; }
   background: var(--input-bg, linear-gradient(180deg, rgba(8, 2, 20, 0.6), rgba(20, 4, 40, 0.6)));
 }
 .search-row input:focus {
-  outline: none; border-color: var(--border-strong);
+  border-color: var(--border-strong);
   box-shadow: 0 0 0 3px var(--focus-ring, rgba(203, 161, 78, 0.16));
 }
 .search-close { flex-shrink: 0; }
@@ -1625,7 +1705,7 @@ html[dir="rtl"] .modal-sheet > .modal-eyebrow { letter-spacing: 0; }
    at equal specificity, so each needs its own. The test reads this file and fails on an
    avatar that sets its image full size after the rule above with no override. */
 .bm-av.avatar-ph img, .site-bound-av.avatar-ph img, .ac-item-av.avatar-ph img,
-.embed-av.avatar-ph img, .peek-avatar.avatar-ph img, .poll-voter-av.avatar-ph img {
+.embed-av.avatar-ph img, .peek-avatar.avatar-ph img, .poll-voter-av.avatar-ph img, .mute-avatar.avatar-ph img {
   width: 60%; height: 60%; margin: 20%; object-fit: contain; opacity: 0.72;
 }
 
@@ -1808,7 +1888,10 @@ html[dir="rtl"] .modal-sheet > .modal-eyebrow { letter-spacing: 0; }
   font-size: 12px;
   font-weight: 600;
   text-align: end;
-  overflow: hidden;
+  /* clip, not hidden: the ellipsis still works, and the margin lets the focus ring of the
+     "Not set" and "Add wallet" buttons inside draw past the edge instead of being cut off. */
+  overflow: clip;
+  overflow-clip-margin: 5px;
   text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
@@ -1979,6 +2062,271 @@ a.notif-clickable:hover { background: var(--hover-soft); }
   align-items: center;
   gap: 8px;
 }
+.notif-zap-amount { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); }
+.notif-item.notif-new .notif-zap-amount { color: inherit; }
+
+.notif-filter-empty {
+  margin: 24px 0 12px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* Zap activity graph in notifications modal */
+.zap-activity-section {
+  margin-bottom: 8px;
+}
+/* Opens and closes like the wallet's price chart (.wallet-chart-slot): the same 0.24s on
+   height and 0.18s on the fade. Rows from 0fr to 1fr rather than max-height, so the card
+   grows to its own height whatever the language or theme makes it. The chart stays drawn
+   while it closes, so it folds away rather than blanking first. */
+.zap-chart-slot {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 0.24s ease, opacity 0.18s ease;
+}
+.zap-chart-slot.open { grid-template-rows: 1fr; opacity: 1; }
+.zap-chart-slot-inner { min-height: 0; overflow: hidden; }
+@media (prefers-reduced-motion: reduce) {
+  .zap-chart-slot { transition: none; }
+}
+.zap-activity-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 0 6px;
+}
+.zap-activity-title {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+html[dir="rtl"] .zap-activity-title { letter-spacing: 0; }
+.zap-activity-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.zap-period-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--hover-faint);
+  border: 1px solid var(--border);
+}
+.zap-period-btn {
+  min-width: 32px;
+  height: 22px;
+  padding: 0 7px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.14s, background 0.14s;
+}
+.zap-period-btn:hover { color: var(--text); }
+.zap-period-btn.active {
+  background: var(--accent-fill, var(--gold));
+  color: var(--chip-ink, var(--btn-primary-text, #1a0e08));
+}
+.zap-chart-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color 0.14s, border-color 0.14s, background 0.14s;
+}
+.zap-chart-toggle:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+  background: var(--hover-soft);
+}
+.zap-chart-toggle.active {
+  color: var(--gold);
+  border-color: var(--gold-soft);
+  background: rgba(var(--accent-rgb), 0.12);
+}
+.zap-chart-ico {
+  width: 17px;
+  height: 17px;
+  display: block;
+}
+/* One color per series, from the theme's own accents: zaps keep the gold they always had,
+   notes take the lavender, reactions the red. A theme whose accents sit too close to tell
+   apart sets --act-* itself. Every mark below reads --series, which each series' group,
+   gradient and summary glyph set from these. */
+.zap-chart {
+  --act-zaps: var(--gold);
+  --act-notes: var(--lav);
+  --act-reactions: var(--red);
+}
+/* Themes whose gold, lavender and red sit too close to tell apart, measured (CIE ΔE under
+   20) against each theme's own palette: each borrows another accent it already has. Film
+   Noir is all grays and Cast Iron all steel, so there the lines differ in their dash as
+   well as their shade. */
+[data-theme="aegean"] .zap-chart,
+[data-theme="par-avion"] .zap-chart,
+[data-theme="ukiyo-e"] .zap-chart { --act-notes: var(--success); }
+[data-theme="bauhaus"] .zap-chart { --act-reactions: var(--success); }
+[data-theme="brownstone"] .zap-chart,
+[data-theme="industria"] .zap-chart,
+[data-theme="werkstatte"] .zap-chart { --act-notes: var(--success); }
+[data-theme="phantom-bouquet"] .zap-chart { --act-notes: var(--success); --act-reactions: var(--text-2); }
+[data-theme="cast-iron"] .zap-chart { --act-notes: var(--success); --act-notes-dash: 5 3; --act-reactions-dash: 1.5 3; }
+[data-theme="film-noir"] .zap-chart { --act-notes: var(--orange); --act-reactions: var(--lav); --act-notes-dash: 5 3; --act-reactions-dash: 1.5 3; }
+.activity-chart-all .activity-series-notes .zap-chart-line { stroke-dasharray: var(--act-notes-dash, none); }
+.activity-chart-all .activity-series-reactions .zap-chart-line { stroke-dasharray: var(--act-reactions-dash, none); }
+.activity-series-zaps { --series: var(--act-zaps); }
+.activity-series-notes { --series: var(--act-notes); }
+.activity-series-reactions { --series: var(--act-reactions); }
+.zap-chart {
+  padding: 10px 10px 6px;
+  border-radius: 12px;
+  background: rgba(var(--velvet-1-rgb), 0.55);
+  border: 1px solid var(--border);
+}
+.zap-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+  margin-bottom: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.zap-chart-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.zap-chart-bolt {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--series, var(--gold));
+}
+.zap-chart-bolt > svg:not(.bolt-ico),
+.activity-sum-glyph > svg:not(.bolt-ico) {
+  width: 13px;
+  height: 13px;
+  display: block;
+}
+/* All: a glyph and a count per series, which doubles as the legend. */
+.activity-summary-all { gap: 10px; }
+.activity-sum-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.activity-sum-glyph {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  color: var(--series);
+}
+.activity-sum-glyph .bolt-ico {
+  width: 9px;
+  height: 13px;
+  display: block;
+}
+.zap-chart-bolt .bolt-ico {
+  width: 9px;
+  height: 13px;
+  display: block;
+}
+[data-theme="film-noir"] .zap-chart-bolt.activity-series-zaps,
+[data-theme="film-noir"] .activity-sum-glyph.activity-series-zaps { color: #ffffff; }
+.zap-chart-count { font-weight: 700; white-space: nowrap; }
+.zap-chart-sep { color: var(--faint); flex-shrink: 0; }
+.zap-chart-sats { color: var(--gold); font-weight: 700; white-space: nowrap; }
+.zap-chart-range {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.zap-chart-svg-wrap { width: 100%; }
+.zap-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  direction: ltr;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: crosshair;
+}
+.zap-chart-grad-top { stop-color: var(--series, var(--gold)); stop-opacity: 0.34; }
+.zap-chart-grad-mid { stop-color: var(--series, var(--gold)); stop-opacity: 0.08; }
+.zap-chart-grad-end { stop-color: var(--series, var(--gold)); stop-opacity: 0; }
+.zap-chart-gridline { stroke: var(--border); stroke-width: 1; }
+.zap-chart-empty-line {
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 4;
+}
+.zap-chart-area { pointer-events: none; }
+.zap-chart-line {
+  stroke: var(--series, var(--gold));
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.zap-chart-dot {
+  fill: var(--series, var(--gold));
+  stroke: var(--bg-2);
+  stroke-width: 1.5;
+}
+.zap-chart-axis-label {
+  fill: var(--muted);
+  font-family: var(--font-ui);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+}
+.zap-chart-y-label { font-size: 9px; }
+.zap-chart-x-label { font-size: 9.5px; }
+.zap-chart-hover { pointer-events: none; }
+.zap-chart-hover-guide {
+  stroke: var(--gold-soft);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+.zap-chart-hover-halo { fill: var(--series, var(--gold)); fill-opacity: 0.24; }
+.zap-chart-hover-dot {
+  fill: var(--series, var(--gold));
+  stroke: var(--bg-2);
+  stroke-width: 1.75;
+}
 
 /* What a reply is answering, above the editor. Same role as .webcomment-target. */
 .reply-target {
@@ -2027,20 +2375,16 @@ a.notif-clickable:hover { background: var(--hover-soft); }
   overflow: hidden;
 }
 /* Fade the cut rather than slicing a line in half, so it reads as "there is more"
-   instead of as a rendering fault. */
+   instead of as a rendering fault. A MASK ON THE TEXT, not a colored overlay on the block:
+   the overlay was a fixed color that showed as a band on any sheet not that color, and it
+   lay across the block's foot, dimming Show more and the link to the thread instead of the
+   words that were cut. The text does not scroll while clipped, so the bottom of its box is
+   the bottom of what shows. */
 .reply-target { position: relative; }
-.reply-target::after {
-  content: '';
-  position: absolute;
-  inset-inline-start: 0;
-  inset-inline-end: 0;
-  bottom: 0;
-  height: 22px;
-  background: linear-gradient(to bottom, transparent, var(--velvet-2));
-  pointer-events: none;
-  opacity: 0;
+.reply-target.is-clipped .reply-target-body {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
 }
-.reply-target.is-clipped::after { opacity: 1; }
 /* OPEN IT AND IT SCROLLS, rather than growing without limit. The composer lives in a
    360px panel and the note being answered is context, not the subject: a long one
    allowed to push the editor off the bottom would answer "let me read the rest" by
@@ -2049,10 +2393,41 @@ a.notif-clickable:hover { background: var(--hover-soft); }
 .reply-target.is-open .reply-target-body { max-height: 320px; overflow-y: auto; }
 /* The fade means "there is more below". Once it scrolls the scrollbar says that, and a
    gradient over a scrollable region only hides the line you are trying to read. */
-.reply-target.is-open::after { opacity: 0; }
+.reply-target.is-open .reply-target-body { -webkit-mask-image: none; mask-image: none; }
 /* Its own row under the quote, left-aligned with the text rather than centered, so it
    reads as belonging to the block it opens. */
 .reply-target .show-toggle { margin-top: 4px; }
+/* A reply's footer: Show more at the start when the note was cut, the way to the thread
+   at the end. A row of its own under the quote, never beside the name, so neither
+   squeezes the other at panel width. Empty when there is nothing to show, and then it
+   takes no room. */
+.reply-target-foot { display: flex; align-items: center; gap: 12px; }
+.reply-target-foot:empty { display: none; }
+/* Show more keeps its size; the link gives way, and within the link only the client's
+   name does (fillOpenInClient). A custom client's name is whatever its owner typed, so a
+   long one is cut at its own end rather than pushing past the block. */
+.reply-target-foot .show-toggle { margin-top: 0; flex-shrink: 0; }
+.reply-target-open {
+  display: inline-flex;
+  margin-inline-start: auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lav);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.reply-target-open:hover { text-decoration: underline; }
+/* pre: the space between the words and the name is part of the sentence, and a flex
+   item would drop it. */
+.open-in-words { flex-shrink: 0; white-space: pre; }
+.open-in-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The tab was sent to answer something and could not find it. Warn-colored rather
    than muted: what follows is a note that will publish detached from its thread,
    which is worth interrupting for. */
@@ -2109,6 +2484,262 @@ pre.note-code code {
   background: color-mix(in srgb, currentColor 10%, transparent);
   word-break: break-word;
 }
+/* ---- Lightning invoice card in composer / note previews ----
+   Matches ZapCooking web's LightningInvoiceCard format while inheriting every Sidecar
+   theme variable (dark, light, and RTL). white-space: normal resets the pre-wrap on
+   .compose-preview / .embed-body so card layout never picks up stray line breaks. */
+.ln-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(var(--accent-rgb), 0.4);
+  background: var(--velvet-1);
+  margin: 8px 0;
+  max-width: 480px;
+  width: 100%;
+  box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.15);
+  white-space: normal;
+  box-sizing: border-box;
+}
+.ln-card.ln-expired {
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+.ln-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 8px;
+  row-gap: 4px;
+}
+.ln-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--text);
+  min-width: 0;
+}
+.ln-net-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--gold);
+  border: 1px solid rgba(var(--accent-rgb), 0.35);
+  border-radius: 5px;
+  padding: 1px 5px;
+  line-height: 1.3;
+  flex-shrink: 0;
+}
+.ln-bolt {
+  width: 16px;
+  height: 16px;
+  color: var(--gold);
+  flex-shrink: 0;
+}
+.ln-badge {
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 2px 8px;
+  flex-shrink: 0;
+}
+.ln-badge--expiry {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 0;
+}
+.ln-badge--expired { color: var(--red); }
+.ln-badge--paid { color: var(--success); }
+.ln-amount {
+  font-size: 24px;
+  font-weight: 700;
+  color: var(--balance-ink);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.ln-amount--expired { opacity: 0.5; }
+.ln-description {
+  font-size: 14px;
+  color: var(--text-2);
+  line-height: 1.4;
+  word-break: break-word;
+}
+.ln-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.ln-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--velvet-2);
+  color: var(--muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+.ln-icon-btn svg { width: 18px; height: 18px; }
+.ln-icon-btn:hover { color: var(--text); border-color: var(--border-strong); }
+.ln-icon-btn.ok { color: var(--success); border-color: var(--success); }
+.ln-icon-btn--active {
+  background: rgba(var(--accent-rgb), 0.15);
+  color: var(--gold);
+  border-color: rgba(var(--accent-rgb), 0.4);
+}
+.ln-pay-btn {
+  flex: 1;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  border: none;
+  background: linear-gradient(180deg, var(--btn-primary-top, #f29248), var(--btn-primary-mid, var(--orange)) 55%, var(--btn-primary-bot, #d4621f));
+  color: var(--btn-primary-text, #1c0c00);
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+  transition: filter 0.15s, opacity 0.15s;
+}
+.ln-pay-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+.ln-pay-btn:hover:not(:disabled) { filter: brightness(1.06); }
+.ln-pay-btn.secondary {
+  background: var(--velvet-2);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--sheen);
+}
+.ln-pay-btn.secondary:hover:not(:disabled) {
+  border-color: var(--gold-soft);
+  filter: none;
+}
+.ln-pay-btn[aria-disabled="true"]:not(.ln-pay-btn--preview) {
+  opacity: 0.45;
+  cursor: default;
+  filter: none;
+}
+.ln-pay-btn.ln-pay-btn--preview { cursor: default; opacity: 1; }
+.ln-pay-btn.ln-pay-btn--disabled {
+  background: var(--velvet-2);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  cursor: default;
+  opacity: 1;
+}
+.ln-amount-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 7px 10px;
+  font-size: 13px;
+}
+.ln-error {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--red);
+  word-break: break-word;
+}
+.ln-error:empty { display: none; }
+.ln-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ln-zap-fallback {
+  width: 100%;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 6px 14px;
+  margin: 0;
+  border-radius: 9999px;
+  font-family: inherit;
+  font-weight: 600;
+  font-size: 13px;
+  line-height: 1.25;
+  text-align: center;
+  white-space: normal;
+  cursor: pointer;
+  transition: filter 0.15s, opacity 0.15s;
+}
+.ln-zap-fallback.primary {
+  border: none;
+  background: linear-gradient(180deg, var(--btn-primary-top, #f29248), var(--btn-primary-mid, var(--orange)) 55%, var(--btn-primary-bot, #d4621f));
+  color: var(--btn-primary-text, #1c0c00);
+}
+.ln-zap-fallback.primary:hover:not(:disabled) { filter: brightness(1.06); }
+.ln-zap-fallback.secondary {
+  background: var(--velvet-2);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--sheen);
+}
+.ln-zap-fallback.secondary:hover:not(:disabled) {
+  border-color: var(--gold-soft);
+  filter: none;
+}
+.ln-zap-fallback:disabled {
+  opacity: 0.65;
+  cursor: default;
+  filter: none;
+}
+.ln-spinner {
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  flex-shrink: 0;
+}
+.ln-qr-inline {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.ln-qr-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff;
+  border-radius: 12px;
+  padding: 10px;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.ln-qr-canvas {
+  display: block;
+  width: 192px;
+  max-width: 100%;
+  height: auto;
+}
+.ln-qr-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.ln-invalid { word-break: break-all; }
 .reply-target-body img,
 .reply-target-body video { max-width: 100%; border-radius: 6px; }
 /* ---- media in a quoted note ----
@@ -2201,6 +2832,20 @@ a.notif-clickable:hover .notif-link { color: var(--lav); }
   font-size: 11.5px;
   color: var(--muted);
 }
+.notif-invoices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-block: 7px 0;
+  margin-inline: 22px 0;
+}
+.notif-target .notif-invoices { margin-inline: 0; }
+.notif-invoices .ln-card {
+  margin: 0;
+  padding: 11px 12px;
+  gap: 6px;
+}
+.notif-invoices .ln-amount { font-size: 20px; }
 .item.item-pending { border-color: var(--gold-soft); box-shadow: var(--sheen), 0 0 0 1px var(--gold-soft); }
 .item.item-pending .item-label { color: var(--gold); }
 /* Same pending sub-label, on the settings-style rows. See .acct-row-pending above. */
@@ -2282,7 +2927,7 @@ a.notif-clickable:hover .notif-link { color: var(--lav); }
 }
 .first-post-balloon::after {
   content: ''; position: absolute;
-  bottom: -7px; right: 24px;
+  bottom: -7px; inset-inline-end: 24px; /* under the composer button on either side */
   border-left: 7px solid transparent;
   border-right: 7px solid transparent;
   border-top: 7px solid var(--balloon-bg, var(--amber));
@@ -2316,7 +2961,24 @@ a.notif-clickable:hover .notif-link { color: var(--lav); }
 .list.flat.empty { background: none; border: none; box-shadow: none; }
 .list.flat.empty .hint { margin: 2px 0 0; }
 
+/* Read out, never drawn: a heading or label a screen reader needs where the design shows
+   none. !important because a theme's view headings (Turnstile's station signs) would
+   otherwise give it a size and a background. */
+.sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  padding: 0 !important;
+  margin: -1px !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  clip-path: inset(50%) !important;
+  white-space: nowrap !important;
+}
 .setting { margin-bottom: 24px; }
+/* Each setting's name is an h4 under its section's h3, so the outline reads Settings >
+   section > setting. Sized as the h3 it used to be (the browser's own h3), so nothing moves. */
+#view-settings .setting > h4 { font-size: 1.17em; margin-block: 1em; }
 
 /* Collapsible settings sections. The heading contains the button so heading
    semantics survive; the body hides by class (same grammar as .account-stats
@@ -2378,7 +3040,7 @@ a.notif-clickable:hover .notif-link { color: var(--lav); }
 @media (prefers-reduced-motion: reduce) {
   .settings-section-toggle svg { transition: none; }
 }
-.toggle-row { display: flex; align-items: center; gap: 9px; cursor: pointer; color: var(--text); font-size: 14px; }
+.toggle-row { display: flex; align-items: center; gap: 9px; min-height: 24px; cursor: pointer; color: var(--text); font-size: 14px; }
 .toggle-row input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--orange); cursor: pointer; flex-shrink: 0; }
 
 /* PANEL ZOOM (issue #565). The slider snaps to six stops and the readout carries the
@@ -2438,6 +3100,9 @@ a.notif-clickable:hover .notif-link { color: var(--lav); }
   transition: transform 0.2s ease;
 }
 .switch input:checked ~ .switch-track { background: var(--gold); }
+/* The checkbox is invisible over the track, so the track wears its focus ring. */
+.switch input:focus-visible { outline: none; }
+.switch input:focus-visible ~ .switch-track { outline: 2px solid var(--focus); outline-offset: 2px; }
 .switch input:checked ~ .switch-track::after { transform: translateX(16px); }
 
 /* Bootstrap relays section */
@@ -2568,7 +3233,21 @@ a.notif-clickable:hover .notif-link { color: var(--lav); }
 .status-input { width: 100%; margin-top: 8px; }
 
 .nip65-setting { margin-top: 28px; padding-top: 22px; border-top: 1px solid var(--border); }
-.nip65-status { color: var(--faint); }
+.nip65-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.nip65-title-row h3 { margin: 0; min-width: 0; }
+.nip65-refresh {
+  flex-shrink: 0; width: 28px; height: 28px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: none; border: none; border-radius: 8px; color: var(--muted); cursor: pointer;
+}
+.nip65-refresh:hover { color: var(--lav); background: var(--hover-medium); }
+.nip65-refresh:disabled { cursor: default; }
+.nip65-refresh svg { width: 17px; height: 17px; display: block; }
+.nip65-refresh.spinning svg { animation: spin 0.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .nip65-refresh.spinning svg { animation: none; opacity: 0.5; }
+}
+.nip65-status { color: var(--muted); } /* read, not decoration: --faint was under 3:1 in two themes */
 .nip65-status.done { color: var(--gold); }
 .nip65-warn:empty { display: none; }
 .item.nip65-row { flex-direction: column; align-items: stretch; gap: 10px; }
@@ -2576,6 +3255,25 @@ a.notif-clickable:hover .notif-link { color: var(--lav); }
 /* min-width: 0 so break-all can actually shrink this flex child. Without it the URL
    refuses to wrap and shoves the icon out of the row. */
 .nip65-url { min-width: 0; flex: 1; font-family: var(--font-mono); font-size: 12px; color: var(--muted); word-break: break-all; line-height: 1.4; }
+/* Click-to-copy relay URLs (Profile -> Relays and Settings -> Relays). Resets button
+   chrome so the monospace URL keeps its plain metrics while gaining hover/focus
+   affordance and keyboard activation. */
+.relay-url-copy {
+  display: block;
+  max-width: 100%;
+  background: none;
+  border: none;
+  padding: 0;
+  text-align: start;
+  cursor: pointer;
+  border-radius: 4px;
+  transition: color 0.15s ease;
+}
+.relay-url-copy:hover { color: var(--lav); }
+.relay-url-copy.is-copied { color: var(--success); }
+@media (prefers-reduced-motion: reduce) {
+  .relay-url-copy { transition: none; }
+}
 /* The glyph sits underneath from the start and the image covers it once it loads, so a
    row never flashes empty while a 404 is in flight. */
 .relay-icon {
@@ -2715,8 +3413,10 @@ select.bm-pick { width: 100%; margin: 2px 0 6px; font-size: 13px; }
   display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .bm-list .bm-group:first-child .bm-cat-desc { margin-top: 0; }
+/* A row's ⋮ menu opens on a line of its own under the row, across its full width: its labels
+   never wrap, and in the text column beside a cover and the actions a long one was cut off. */
 .bm-item {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 8px;
   padding: 10px 8px; margin: 0 -8px; border-radius: 10px; cursor: pointer;
   border-bottom: 1px solid var(--border);
 }
@@ -2731,6 +3431,7 @@ select.bm-pick { width: 100%; margin: 2px 0 6px; font-size: 13px; }
    is not last, and its rule stays as the separator the button needs. */
 .bm-list > .bm-item:last-child { border-bottom: none; }
 .bm-main { flex: 1; min-width: 0; }
+.bm-item > .notif-more { flex-basis: 100%; }
 .bm-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .bm-av { width: 22px; height: 22px; border-radius: 50%; overflow: hidden; flex-shrink: 0; background: linear-gradient(180deg, var(--av-from), var(--av-to)); }
 .bm-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -2753,6 +3454,28 @@ select.bm-pick { width: 100%; margin: 2px 0 6px; font-size: 13px; }
   display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 .bm-text.bm-text-3 { -webkit-line-clamp: 3; line-clamp: 3; }
+/* A piece of yours in Reads: its cover beside its title, two lines at most, and its summary.
+   No cover, a page glyph in the same square, so the titles line up. */
+.rd-item { column-gap: 10px; }
+.rd-item > .item-actions { align-self: flex-start; }
+.rd-thumb {
+  position: relative; width: 44px; height: 44px; flex-shrink: 0; align-self: flex-start;
+  border-radius: 8px; overflow: hidden; display: grid; place-items: center;
+  background: var(--hover-soft); color: var(--faint);
+}
+.rd-thumb svg { width: 18px; height: 18px; }
+.rd-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+/* A piece's comments, in the meta line: a count in a capsule, tinted from the line's own ink. */
+.rd-comments {
+  display: inline-flex; align-items: center; gap: 3px; margin-inline-start: 6px; padding: 0 6px;
+  border-radius: 999px; background: color-mix(in srgb, currentColor 18%, transparent);
+  font-size: 11px; font-weight: 700; line-height: 16px; vertical-align: 1px;
+}
+.rd-comments svg { width: 11px; height: 11px; }
+.rd-title {
+  font-weight: 600; font-size: 13px; line-height: 1.35; color: var(--text); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
 /* A comment's row in the list: what it answers, as a quiet line above its words. The comment
    itself is read on its own page (thread.html). */
 .cm-ref { font-size: 11px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2905,6 +3628,15 @@ select.bm-pick { width: 100%; margin: 2px 0 6px; font-size: 13px; }
   color: var(--lav); font-size: 11.5px; font-weight: 600; padding: 2px 4px;
 }
 .site-shared-manage:hover { color: var(--text); text-decoration: underline; }
+.site-invoices-off {
+  display: flex; align-items: center; gap: 6px;
+  margin-top: 5px; font-size: 11.5px; color: var(--muted);
+}
+.site-invoices-enable {
+  margin-inline-start: auto; background: none; border: none; cursor: pointer;
+  color: var(--lav); font-size: 11.5px; font-weight: 600; padding: 2px 4px;
+}
+.site-invoices-enable:hover { color: var(--text); text-decoration: underline; }
 /* Standing per-kind grants (#482), listed under a site row: what it signs without
    asking, one line per grant, each with a one-tap revoke. The label truncates —
    a `d` tag is page-controlled text of any length — and the ✕ keeps its metrics
@@ -3097,7 +3829,7 @@ select.bm-pick { width: 100%; margin: 2px 0 6px; font-size: 13px; }
 .notif-spam-mark { color: var(--muted); font-weight: 500; white-space: nowrap; }
 .notif-spam-mark::before { content: '· '; }
 .notif-item.notif-likely-spam .notif-action { flex-wrap: wrap; column-gap: 4px; row-gap: 0; }
-.notif-item.notif-likely-spam .notif-content, .notif-item.notif-likely-spam .notif-media { opacity: 0.6; }
+.notif-item.notif-likely-spam .notif-content, .notif-item.notif-likely-spam .notif-media, .notif-item.notif-likely-spam .notif-invoices { opacity: 0.6; }
 /* The explanation sits at the FOOT of the expanded group: it answers "what is this" for
    someone who just opened it, without standing between them and the rows. */
 .notif-offnet-note {
@@ -3127,6 +3859,12 @@ select.bm-pick { width: 100%; margin: 2px 0 6px; font-size: 13px; }
 .modal h3 { font-family: var(--font-display); font-weight: 700; line-height: 28.5px; font-size: calc(19px * var(--display-scale, 1)); margin: 0 0 8px; }
 .modal label { color: var(--muted); font-size: 12px; letter-spacing: 0.03em; }
 .modal .actions { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+/* A check before a button's label, once what it did is done (a key sheet saved): the size of
+   the words beside it, on their line. An icon has no size of its own and filled the button. */
+.btn-check { width: 14px; height: 14px; vertical-align: -2px; margin-inline-end: 6px; }
+/* Receive's button (Create invoice, Continue) takes a clear step down from the field or the
+   hint above it, so it reads as the next thing to do; at 6px the two ran together. */
+#modal:has(> .recv-tabs) .actions { margin-top: 16px; }
 
 /* ---- comment on this page (NIP-22 kind 1111) ---- */
 /* Follows the note composer: same author header, tabs and link card. Only the bits
@@ -3168,6 +3906,25 @@ select.bm-pick { width: 100%; margin: 2px 0 6px; font-size: 13px; }
 .modal .setup-actions .primary { flex: 1; }
 .setup-skip { display: block; width: 100%; margin-top: 10px; background: none; border: none; color: var(--muted); font-size: 13px; cursor: pointer; padding: 6px; }
 .setup-skip:hover { color: var(--lav); }
+/* The relay list and the profile preview are .list.flat, the panel the Profile tab's relay
+   list is drawn on, so each theme gives them its own fill and edge: only their spacing and
+   layout are set here. */
+.setup-relay-list.list { list-style: none; margin: 10px 0 12px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.setup-relay-list .toggle-row + .toggle-row { margin-top: 0; }
+.setup-relay-item { min-width: 0; }
+.setup-relay-url { min-width: 0; font-family: var(--font-mono, monospace); font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setup-relay-need { margin: -4px 0 10px; color: var(--warn, var(--muted)); }
+.setup-relay-need.is-info { color: var(--muted); }
+.setup-relay-head { margin-top: 14px; }
+/* Five and a half rows: the cut row is what says the list goes on. */
+.setup-relay-rows { display: flex; flex-direction: column; gap: 6px; max-height: 190px; overflow-y: auto; overscroll-behavior: contain; margin: -2px -4px; padding: 2px 4px; }
+.setup-preview.list { display: flex; flex-direction: row; align-items: center; gap: 10px; margin: 10px 0 4px; padding: 10px; min-width: 0; }
+.setup-preview-avatar { flex: 0 0 auto; }
+.setup-preview-text { min-width: 0; flex: 1; }
+.setup-preview-name { font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.setup-preview-about { margin-top: 2px; font-size: 12.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.relay-reset-row { margin-top: 8px; display: flex; justify-content: flex-end; }
+.relay-reset-row.hidden { display: none; }
 
 /* ===== compose note (FAB) ===== */
 .fab {
@@ -3189,6 +3946,84 @@ select.bm-pick { width: 100%; margin: 2px 0 6px; font-size: 13px; }
 .fab:not(:disabled):hover { transform: translateY(-1px) scale(1.03); opacity: 1; }
 .fab:not(:disabled):active { transform: scale(0.97); }
 .fab svg { width: 24px; height: 24px; }
+
+/* Notification badge (transitions-dev 03-notification-badge): slides diagonally outward
+   and pops the indicator dot independently of the FAB so the trigger itself never moves. */
+@keyframes t-badge-slide-in {
+  from { transform: translate(var(--badge-offset-x), var(--badge-offset-y)); }
+  to   { transform: translate(0, 0); }
+}
+.t-badge {
+  position: absolute;
+  top: 0;
+  inset-inline-end: 0;
+  z-index: 1;
+  pointer-events: none;
+  will-change: transform;
+}
+html[dir="rtl"] .t-badge { --badge-offset-x: 8.2px; }
+.t-badge[data-open="true"] {
+  animation: t-badge-slide-in var(--badge-slide-dur) var(--badge-slide-ease);
+}
+.t-badge-dot {
+  display: block;
+  transform-origin: center;
+  transform: scale(1);
+  opacity: 1;
+  filter: blur(0);
+  transition:
+    transform var(--badge-pop-dur)  var(--badge-pop-ease),
+    opacity   var(--badge-fade-dur) var(--badge-pop-ease),
+    filter    var(--badge-pop-dur)  var(--badge-pop-ease);
+  will-change: transform, opacity, filter;
+}
+.t-badge[data-open="false"] .t-badge-dot {
+  transform: scale(0);
+  opacity: 0;
+  filter: blur(var(--badge-blur));
+  transition:
+    transform var(--badge-pop-close-dur)  var(--badge-close-ease),
+    opacity   var(--badge-fade-close-dur) var(--badge-close-ease),
+    filter    var(--badge-pop-close-dur)  var(--badge-close-ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .t-badge, .t-badge-dot { animation: none !important; transition: none !important; }
+}
+html.reduce-balance-motion .t-badge,
+html.reduce-balance-motion .t-badge-dot { animation: none !important; transition: none !important; }
+
+/* Local drafts indicator dot on the compose FAB. Reuses --fab-dot-bg when a theme's
+   badge and FAB share a hue (or when --badge-bg is too close to --bg), falling back to
+   --badge-bg / --orange, with a 2px solid var(--bg) cutout ring. The exact count sits
+   beside "Open saved drafts" in the menu. */
+.fab-drafts-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--fab-dot-bg, var(--badge-bg, var(--orange)));
+  border: 2px solid var(--bg);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.35);
+}
+/* Count pill on "Open saved drafts" inside #compose-menu, connecting the FAB indicator
+   directly to the menu item that opens the drafts list. */
+.compose-menu-count {
+  margin-inline-start: auto;
+  min-width: 19px;
+  height: 19px;
+  padding: 0 5px;
+  border-radius: 10px;
+  background: var(--badge-bg, var(--orange));
+  color: var(--badge-ink, #fff);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.compose-menu-count.hidden { display: none; }
 
 .compose-author { display: flex; align-items: center; gap: 10px; margin: 2px 0 12px; }
 .compose-author-av { width: 36px; height: 36px; border-radius: 50%; overflow: hidden; flex-shrink: 0;
@@ -3267,6 +4102,8 @@ html[dir="rtl"] :is(input, textarea)[dir="auto"]:placeholder-shown { direction: 
 .ac-item:hover, .ac-item.active { background: var(--hover-medium); }
 .ac-item-av { width: 26px; height: 26px; border-radius: 50%; overflow: hidden; flex-shrink: 0; background: var(--velvet-1); border: 1px solid var(--border); }
 .ac-item-av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* A hashtag's row: a # where the avatar goes, as a saved hashtag draws it (.bm-av-glyph). */
+.ac-item-av.ac-item-glyph { display: grid; place-items: center; font-size: 13px; font-weight: 700; color: var(--muted); }
 .ac-item-name { font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 /* The trust mark keeps its metrics and the NAME does the truncating (CLAUDE.md):
    in a ~360px dropdown the mark is the part that distinguishes six identical rows,
@@ -3331,6 +4168,26 @@ html[dir="rtl"] :is(input, textarea)[dir="auto"]:placeholder-shown { direction: 
 .na-ask-actions button:hover { filter: brightness(1.08); }
 .na-ask-yes { background: var(--accent-fill, var(--gold)); border: 1px solid var(--accent-fill, var(--gold)); color: var(--chip-ink, var(--btn-primary-text, #1a0d33)); }
 .na-ask-no { background: transparent; border: 1px solid var(--border-strong); color: var(--muted); }
+/* The offer to switch a link written http:// to https (createHttpOffer), under the tracking
+   row and built the same way: a full-width ghost .compose-add, on screen only while there is
+   something to switch. Held at Post, it takes the attachment offer's accent and a line above
+   it says why nothing went out and that a second press sends the link as it is. */
+.http-row { display: flex; flex-direction: column; align-items: stretch; margin: 7px 0 0; }
+.http-note { margin: 0 0 6px; min-width: 0; font-size: 12px; line-height: 1.45; color: var(--text); }
+.http-note-text { margin: 0; }
+/* The links are prose and truncate; the full address is each one's title. Left-aligned and
+   left-to-right in every language, as an address reads. */
+.http-note-links { margin: 3px 0 0; padding: 0; list-style: none; }
+.http-note-links li { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); }
+.http-note-links li svg { flex-shrink: 0; width: 13px; height: 13px; color: var(--lav); }
+.http-note-links li span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* "and 2 more" lines up under the addresses, past the triangles. */
+.http-note-links .http-note-more { display: block; padding-inline-start: 19px; }
+.http-row.is-held .http-fix {
+  color: var(--lav); border-color: var(--lav);
+  background: rgba(var(--accent-rgb, 189, 161, 255), 0.09);
+}
+.http-row.is-held .http-fix:hover { color: var(--lav); border-color: var(--lav); }
 .compose-preview {
   min-height: 120px; max-height: calc(46vh / var(--panel-zoom, 1)); overflow-y: auto;
   border: 1px solid var(--border); border-radius: 10px; padding: 12px;
@@ -3402,6 +4259,12 @@ html[dir="rtl"] :is(input, textarea)[dir="auto"]:placeholder-shown { direction: 
   background: rgba(var(--accent-rgb), 0.06);
 }
 .compose-thumb.is-broken img { opacity: 0; }
+/* A staged picture no longer in this browser: the mark says so where the picture was, and
+   the cell's title says what to do (remove it, or add it again). */
+.compose-thumb-missing {
+  position: absolute; top: 50%; left: 50%; width: 22px; height: 22px;
+  transform: translate(-50%, -50%); color: var(--amber); pointer-events: none;
+}
 .compose-thumb { position: relative; width: 72px; height: 72px; border-radius: 10px; overflow: hidden; border: 1px solid var(--border); }
 .compose-thumb img, .compose-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
 /* THE EXPANDED COMPOSER GIVES THE PICTURES ROOM. 72px is the panel's square, sized for a
@@ -3463,6 +4326,54 @@ html[dir="rtl"] :is(input, textarea)[dir="auto"]:placeholder-shown { direction: 
    shows its own color rather than all of them collapsing to white. Same trick and the
    same reason as .peek-pay-on; color-mix is safe at this project's floors. */
 .compose-thumb-alt.has-alt { color: color-mix(in srgb, var(--lav) 50%, #fff); }
+/* The Memeify pill on a staged photo/GIF thumbnail: T | crop icons inside a dark pill
+   with a lifted accent rim and shadow so it pops off both dark and bright photos without
+   needing translated text. On a 72px panel thumbnail, a single reorder stepper tucks the
+   pill into the opposite corner; when both steppers are visible (middle of 3+ images), it
+   compacts to a 20px rimmed T disc so 3px clearance remains on both sides. On the 128px
+   full-composer thumb, the full pill stays centered even between both steppers. */
+.compose-thumb-meme {
+  position: absolute; bottom: 3px; left: 50%; transform: translateX(-50%);
+  box-sizing: border-box; height: 20px; padding: 0 6px; margin: 0; gap: 4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 999px; cursor: pointer;
+  color: #fff;
+  background: rgba(5, 0, 12, 0.88);
+  border: 1px solid color-mix(in srgb, color-mix(in srgb, var(--lav) 55%, #fff) 68%, transparent);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+.compose-thumb-meme:hover {
+  background: rgba(5, 0, 12, 0.96);
+  border-color: color-mix(in srgb, var(--lav) 50%, #fff);
+}
+.compose-thumb-meme svg { width: 10px; height: 10px; display: block; flex-shrink: 0; stroke-width: 2.2; }
+.compose-thumb-meme-sep {
+  width: 1px; height: 9px; flex-shrink: 0;
+  background: currentColor; opacity: 0.34;
+}
+.compose-thumb-meme.has-meme {
+  color: color-mix(in srgb, var(--lav) 50%, #fff);
+  border-color: color-mix(in srgb, var(--lav) 50%, #fff);
+}
+.compose-page .compose-thumb .compose-thumb-meme {
+  bottom: 4px; height: 24px; padding: 0 8px; gap: 5px;
+}
+.compose-page .compose-thumb .compose-thumb-meme svg { width: 12px; height: 12px; }
+.compose-page .compose-thumb .compose-thumb-meme-sep { height: 11px; }
+body:not(.compose-page) .compose-thumb:has(.compose-thumb-move.right):not(:has(.compose-thumb-move.left)) .compose-thumb-meme {
+  left: auto; right: auto; inset-inline-start: 3px; transform: none;
+}
+body:not(.compose-page) .compose-thumb:has(.compose-thumb-move.left):not(:has(.compose-thumb-move.right)) .compose-thumb-meme {
+  left: auto; right: auto; inset-inline-end: 3px; transform: none;
+}
+body:not(.compose-page) .compose-thumb:has(.compose-thumb-move.left):has(.compose-thumb-move.right) .compose-thumb-meme {
+  width: 20px; padding: 0; gap: 0;
+}
+body:not(.compose-page) .compose-thumb:has(.compose-thumb-move.left):has(.compose-thumb-move.right) .compose-thumb-meme-sep,
+body:not(.compose-page) .compose-thumb:has(.compose-thumb-move.left):has(.compose-thumb-move.right) .compose-thumb-meme svg[data-icon="crop"] {
+  display: none;
+}
 /* The ALT editor: one full-width row under the strip — thumbnail and explainer on
    top, the multiline field beneath, the count and Save stretched under that. Stacked,
    per the only grammar a column this narrow has; nothing beside anything, nothing
@@ -3576,6 +4487,46 @@ html[dir="rtl"] :is(input, textarea)[dir="auto"]:placeholder-shown { direction: 
 .compose-media-copy:hover { color: var(--text); }
 .compose-media-copy svg { width: 13px; height: 13px; }
 .compose-media-copy.did { color: var(--lav); }
+/* A picture kept in this browser until Post: its file name, cut at the end, and when it
+   uploads. Prose, so not the URL rows' monospace, and nothing to select and copy yet. */
+.compose-media-row.is-staged .compose-media-url { font-family: inherit; user-select: auto; }
+.compose-media-when { flex-shrink: 0; font-size: 12px; color: var(--muted); }
+/* Its actions, icons in the slot the URL rows keep their copy button, and drawn the same.
+   While it uploads it pulses; with motion reduced it only dims. */
+.compose-media-upload,
+.compose-media-meme {
+  flex-shrink: 0; width: 24px; height: 24px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 6px; border: none; cursor: pointer; color: var(--muted); background: none;
+}
+.compose-media-upload:hover,
+.compose-media-meme:hover { color: var(--text); }
+.compose-media-upload svg,
+.compose-media-meme svg { width: 13px; height: 13px; }
+.compose-media-meme.has-meme { color: var(--lav); }
+.compose-media-meme:disabled { opacity: 0.4; cursor: default; }
+.compose-media-upload.is-busy { cursor: default; color: var(--lav); animation: compose-upload-pulse 1s ease-in-out infinite alternate; }
+@keyframes compose-upload-pulse { from { opacity: 1; } to { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .compose-media-upload.is-busy { animation: none; opacity: 0.6; } }
+html.reduce-balance-motion .compose-media-upload.is-busy { animation: none; opacity: 0.6; }
+/* The row while its picture goes up: "Uploading…" in the name's place, in the accent. The
+   folded line above the rows says the same while any of them is going up. */
+.compose-media-row.is-uploading .compose-media-url,
+.compose-media-toggle-label.is-uploading,
+.attach-group-toggle .is-uploading { color: var(--lav); }
+/* A picture going up from the attachments list: its thumbnail takes the Media button's moving
+   stripes over a scrim, so the picture itself says it is busy. Clicks pass through to its
+   buttons; with motion reduced, the stripes hold still. */
+.compose-thumb.is-uploading::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background:
+    repeating-linear-gradient(-45deg, rgba(var(--accent-rgb), 0.5) 0 8px, transparent 8px 16px),
+    rgba(0, 0, 0, 0.35);
+  background-size: 22.63px 22.63px, auto;
+  animation: upload-stripes 0.9s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) { .compose-thumb.is-uploading::after { animation: none; } }
+html.reduce-balance-motion .compose-thumb.is-uploading::after { animation: none; }
 /* Dragging a thumb to reorder: the one being carried fades, the one it would land
    on takes an edge. The order on the strip is the order the URLs are appended in. */
 .compose-thumb.dragging { opacity: 0.4; }
@@ -3792,6 +4743,8 @@ html.compose-booting .compose-brand { visibility: hidden; }
   background: var(--input-bg, linear-gradient(180deg, rgba(8, 2, 20, 0.6), rgba(20, 4, 40, 0.6)));
 }
 .compose-editor-lg:focus { border-color: var(--gold-soft); }
+/* The full-size editor is a field, and wears a field's ring (see input:focus-visible). */
+.compose-editor-lg:focus-visible { outline: 2px solid var(--focus); outline-offset: 0; }
 /* A POLL'S QUESTION IS A LINE OR TWO, and its options are the rest of the card: with the poll
    on, the editor starts at four lines rather than the full pane, and still grows as it is
    written. */
@@ -3824,6 +4777,7 @@ html.compose-booting .compose-brand { visibility: hidden; }
 .compose-page .reply-target-body { font-size: 15px; line-height: 1.55; }
 .compose-page .reply-target-name { font-size: 14px; }
 .compose-page .reply-target-av { width: 24px; height: 24px; }
+.compose-page .reply-target-open { font-size: 14px; }
 /* Inline code tracks its own line, so it needs nothing here; a fence does not, and at
    11.5px it would read as smaller than the prose around it rather than as code. */
 .compose-page pre.note-code code { font-size: 13px; }
@@ -3850,6 +4804,55 @@ html.compose-booting .compose-brand { visibility: hidden; }
    that cannot hold every label still wraps, as before. */
 .compose-sheet .compose-actions .compose-add { flex: 1 1 0; min-width: max-content; }
 .compose-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+/* THE DOCK (compose.js placeDock). At rest the slot and the dock are two plain columns that
+   keep the card's rhythm: `gap: inherit` passes the sheet's 14px (11px on a short screen)
+   down to the error line and the footer, which were the card's own children before. */
+.compose-dock-slot, .compose-dock { display: flex; flex-direction: column; gap: inherit; }
+.compose-dock-strip { display: none; }
+/* Floating, it is the card's bottom edge seen through the window: the card's surface and
+   border, open at the bottom, with its shadow cast upward over the note. */
+.compose-dock.is-docked {
+  position: fixed; bottom: 0; z-index: 60;
+  box-sizing: border-box; gap: 10px;
+  padding: 12px 24px 14px;
+  background: var(--velvet-1);
+  border: 1px solid var(--border-strong); border-bottom: 0;
+  border-radius: 18px 18px 0 0;
+  box-shadow: var(--sheen), 0 -12px 32px rgba(0, 0, 0, 0.3);
+}
+/* The setting is not something anyone reaches for mid-note; Post and the count are. */
+.compose-dock.is-docked .compose-default { display: none; }
+/* ONE ROW: the pictures at the start, then the count, then Post at the end. On rows of
+   their own, a lone picture sat in a band of empty space above a footer that was mostly
+   gap. An error, when there is one, takes the whole row above them. An empty status took
+   a gap of its own and pushed the count in from the pictures' edge. */
+.compose-dock.is-docked { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 14px; }
+.compose-dock.is-docked #compose-err { flex: 1 0 100%; margin: 0; }
+.compose-dock.is-docked .compose-foot { flex: 1 1 0; min-width: max-content; }
+.compose-dock.is-docked .compose-status:empty { display: none; }
+.compose-dock.is-docked .compose-dock-strip:not(:empty) {
+  display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
+  flex: 0 1 auto; min-width: 0;
+}
+/* Post's height, so the row is no taller than the footer it replaces. */
+.compose-dock.is-docked .compose-dock-tile { flex-basis: 44px; height: 44px; border-radius: min(8px, var(--dock-card-r, 8px)); }
+.compose-dock.is-docked .compose-dock-tile.is-quote { font-size: 26px; }
+.compose-dock-tile {
+  position: relative; flex: 0 0 56px; height: 56px;
+  display: grid; place-items: center; overflow: hidden; cursor: pointer;
+  border-radius: 8px; border: 1px solid var(--border);
+  background: var(--velvet-2); color: var(--muted);
+}
+.compose-dock-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.compose-dock-tile .compose-thumb-vid svg { width: 16px; height: 16px; }
+.compose-dock-tile .compose-thumb-vid span { font-size: 8px; }
+.compose-dock-tile.is-quote { font-size: 30px; line-height: 1; font-family: Georgia, serif; }
+.compose-dock-tile.is-new { animation: compose-dock-tile-in 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+@keyframes compose-dock-tile-in {
+  from { transform: scale(0.6); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) { .compose-dock-tile.is-new { animation: none; } }
 .compose-status { font-size: 12px; color: var(--muted); }
 /* SAVED DRAFTS in the expanded composer: the folder in the card's corner, the slot the
    panel's sheets keep for their close box. The close box is in the card too, in the very
@@ -3862,13 +4865,445 @@ html.compose-booting .compose-brand { visibility: hidden; }
 .compose-sheet .compose-drafts-btn { top: 24px; inset-inline-end: 62px; }
 .compose-drafts-title { margin: 0 0 12px; }
 .compose-drafts-back { margin-top: 12px; }
+/* ---- Memeify editor modal ----
+   Stacks above the panel composer (.modal-overlay at 100) and below toasts (200),
+   reusing .modal so every theme's surface, border, and shadow apply unchanged. */
+.modal-overlay.meme-overlay { z-index: 130; padding: 12px; }
+.modal.meme-modal {
+  max-width: 344px;
+  padding: 16px;
+  gap: 10px;
+}
+.compose-page .modal.meme-modal {
+  max-width: 600px;
+  padding: 20px;
+  gap: 12px;
+}
+.meme-head {
+  display: flex; align-items: center; justify-content: center;
+  padding-inline: 34px;
+}
+.meme-title {
+  margin: 0; font-size: 15px; font-weight: 600; color: var(--text);
+  line-height: 1.3;
+}
+.meme-mode-switch {
+  display: flex; align-items: stretch; gap: 4px;
+  padding: 3px; border-radius: 10px;
+  background: var(--velvet-2); border: 1px solid var(--border);
+}
+.meme-mode-btn {
+  flex: 1 1 auto; min-width: 0;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 30px; padding: 4px 8px; margin: 0;
+  border-radius: 7px; border: 1px solid transparent;
+  background: none; color: var(--muted);
+  font-family: inherit; font-size: 12px; font-weight: 600; white-space: nowrap;
+  cursor: pointer; transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.meme-mode-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+.meme-mode-btn:hover:not(:disabled) { color: var(--text); }
+.meme-mode-btn.is-active {
+  background: var(--velvet-1); color: var(--text);
+  border-color: var(--border-strong);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+.meme-mode-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+/* Neutral dark framing behind the photo so bright pictures and white captions read clearly
+   on light themes too, with 10px padding so box corner handles stay unclipped near edges. */
+.meme-stage-outer {
+  position: relative;
+  display: flex; align-items: center; justify-content: center;
+  width: 100%; min-height: 112px; padding: 10px; box-sizing: border-box;
+  border-radius: 12px;
+  background: rgba(8, 6, 14, 0.34);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.meme-stage-outer.is-tall-scroll {
+  align-items: flex-start;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.meme-stage-outer.is-size-artboard {
+  padding: 0;
+}
+.meme-stage-outer.is-size-artboard .meme-stage {
+  border-radius: 0;
+  overflow: hidden;
+}
+.meme-stage-outer.is-size-artboard .meme-canvas {
+  border-radius: 0;
+  box-shadow: none;
+}
+.meme-stage {
+  position: relative; line-height: 0; flex-shrink: 0;
+  border-radius: 6px; overflow: visible;
+  user-select: none; touch-action: none;
+}
+.meme-stage.is-size-zoomable { cursor: zoom-in; }
+.meme-stage.is-size-zoomable.is-zoomed { cursor: grab; }
+.meme-stage.is-size-zoomable.is-panning { cursor: grabbing; }
+.meme-zoom-bar {
+  position: absolute; bottom: 8px; inset-inline-end: 8px; z-index: 4;
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(12, 8, 20, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.36);
+  backdrop-filter: blur(6px);
+}
+.meme-zoom-bar.hidden { display: none; }
+.meme-zoom-btn {
+  height: 24px; min-width: 26px; padding: 0 6px; margin: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: none; border-radius: 999px;
+  background: transparent; color: #ffffff;
+  font-family: inherit; font-size: 11.5px; font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+.meme-zoom-btn svg { width: 13px; height: 13px; display: block; }
+.meme-zoom-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); }
+.meme-zoom-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.meme-zoom-btn:disabled { opacity: 0.36; cursor: not-allowed; }
+.meme-zoom-reset { min-width: 34px; padding: 0 7px; }
+.meme-canvas {
+  display: block; border-radius: 6px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.32);
+}
+.meme-overlay-guides {
+  position: absolute; inset: 0; pointer-events: none;
+  overflow: hidden; border-radius: 6px;
+  opacity: 0;
+  transition: opacity 110ms ease;
+}
+.meme-overlay-guides.is-active { opacity: 1; }
+.meme-guide-line {
+  position: absolute;
+  opacity: 0.28;
+  transition: opacity 90ms ease, background-color 90ms ease;
+}
+.meme-guide-v {
+  top: 0; bottom: 0; width: 1px;
+  transform: translateX(-0.5px);
+  background: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.85) 0 4px,
+    transparent 4px 8px
+  );
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.55);
+}
+.meme-guide-h {
+  left: 0; right: 0; height: 1px;
+  transform: translateY(-0.5px);
+  background: repeating-linear-gradient(
+    to right,
+    rgba(255, 255, 255, 0.85) 0 4px,
+    transparent 4px 8px
+  );
+  box-shadow: 0 0 2px rgba(0, 0, 0, 0.55);
+}
+.meme-guide-line.is-snapped {
+  opacity: 0.96;
+  background: var(--lav);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45), 0 0 6px color-mix(in srgb, var(--lav) 65%, transparent);
+}
+.meme-guide-dot {
+  position: absolute; width: 7px; height: 7px;
+  border-radius: 50%;
+  background: var(--lav);
+  border: 1.5px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  transform: translate(-50%, -50%) scale(0.5);
+  opacity: 0;
+  transition: opacity 90ms ease, transform 90ms ease;
+}
+.meme-guide-dot.is-snapped {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+.meme-overlay-boxes,
+.meme-overlay-crop { position: absolute; inset: 0; pointer-events: none; }
+.meme-crop-frame {
+  position: absolute; box-sizing: border-box;
+  border: 2px solid #ffffff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+  border-radius: 2px;
+  cursor: grab; pointer-events: auto; touch-action: none;
+}
+.meme-crop-frame.is-dragging { cursor: grabbing; }
+.meme-crop-frame.is-invalid { border-color: var(--red, #e5484d); }
+.meme-crop-frame:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.meme-crop-handle {
+  position: absolute; width: 16px; height: 16px; padding: 0;
+  border-radius: 3px; border: 2px solid #ffffff;
+  background: var(--lav);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+  touch-action: none;
+}
+.meme-crop-nw { top: -8px; left: -8px; cursor: nwse-resize; }
+.meme-crop-ne { top: -8px; right: -8px; cursor: nesw-resize; }
+.meme-crop-sw { bottom: -8px; left: -8px; cursor: nesw-resize; }
+.meme-crop-se { bottom: -8px; right: -8px; cursor: nwse-resize; }
+.meme-box {
+  position: absolute; box-sizing: border-box;
+  border: 1.5px dashed rgba(255, 255, 255, 0.55);
+  filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.55));
+  border-radius: 6px;
+  cursor: grab; pointer-events: auto; touch-action: none;
+  transition: border-color 120ms ease;
+}
+.meme-box.is-active {
+  border: 1.5px solid var(--lav);
+  filter: none;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.55);
+}
+.meme-box.is-dragging { cursor: grabbing; }
+.meme-box:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.meme-box-x {
+  position: absolute; top: -10px; inset-inline-end: -10px; z-index: 2;
+  width: 22px; height: 22px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; border: 1.5px solid rgba(255, 255, 255, 0.9);
+  background: rgba(12, 8, 20, 0.92); color: #fff;
+  cursor: pointer; opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease;
+}
+.meme-box-x svg { width: 12px; height: 12px; display: block; }
+.meme-box.is-active .meme-box-x,
+.meme-box:hover .meme-box-x,
+.meme-box:focus-within .meme-box-x { opacity: 1; }
+.meme-box-x:hover { background: var(--red, #e5484d); border-color: #fff; }
+.meme-box-scale {
+  position: absolute; bottom: -8px; right: -8px; z-index: 2;
+  width: 18px; height: 18px; padding: 0;
+  border-radius: 50%; border: 2px solid #fff;
+  background: var(--lav);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  cursor: nwse-resize; touch-action: none; opacity: 0;
+  transition: opacity 120ms ease;
+}
+.meme-box.is-active .meme-box-scale,
+.meme-box:hover .meme-box-scale,
+.meme-box:focus-within .meme-box-scale { opacity: 1; }
+.meme-box-width {
+  position: absolute; top: 50%; transform: translateY(-50%); z-index: 1;
+  width: 14px; height: min(26px, 64%); min-height: 16px; padding: 0; margin: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: transparent; border: none;
+  cursor: ew-resize; touch-action: none; opacity: 0;
+  transition: opacity 120ms ease;
+}
+.meme-box-width::before {
+  content: '';
+  width: 5px; height: 100%; max-height: 20px;
+  border-radius: 3px;
+  background: #ffffff;
+  border: 1.5px solid rgba(12, 8, 20, 0.78);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+.meme-box-w-l { left: -7px; }
+.meme-box-w-r { right: -7px; }
+.meme-box.is-active .meme-box-width,
+.meme-box:hover .meme-box-width,
+.meme-box:focus-within .meme-box-width { opacity: 1; }
+.meme-box-width:hover::before,
+.meme-box-width:focus-visible::before { background: var(--lav); border-color: #ffffff; }
+@media (prefers-reduced-motion: reduce) {
+  .meme-mode-btn, .meme-box, .meme-box-x, .meme-box-scale, .meme-box-width,
+  .meme-overlay-guides, .meme-guide-line, .meme-guide-dot { transition: none; }
+}
+.meme-tool-pane { display: flex; flex-direction: column; gap: 8px; }
+.meme-input-row { display: flex; align-items: stretch; gap: 8px; }
+.meme-text-input {
+  flex: 1; min-width: 0;
+  min-height: 36px; max-height: 82px;
+  padding: 8px 10px; box-sizing: border-box;
+  font-family: inherit; font-size: 14px; line-height: 1.35;
+  overflow-y: hidden;
+  resize: none;
+}
+.meme-add-btn {
+  flex-shrink: 0; width: 38px; min-height: 36px; padding: 0; margin: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.meme-add-btn svg { width: 16px; height: 16px; display: block; }
+.meme-controls {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+}
+.meme-font-select {
+  flex: 1 1 116px; min-width: 108px; height: 32px;
+  padding-block: 4px; padding-inline-start: 9px;
+  font-size: 12.5px;
+}
+.meme-size-group { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.meme-align-group {
+  display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0;
+  direction: ltr;
+}
+.meme-ctrl-btn {
+  min-width: 32px; height: 32px; padding: 0 7px; margin: 0;
+  font-size: 12px; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.meme-align-btn { min-width: 30px; padding: 0; }
+.meme-align-btn svg,
+.meme-rot-btn svg { width: 14px; height: 14px; display: block; }
+.meme-caps-btn.is-active,
+.meme-align-btn.is-active,
+.meme-preset-btn.is-active {
+  border-color: var(--lav); color: var(--lav);
+  background: rgba(var(--accent-rgb), 0.14);
+}
+.meme-preset-group {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) 36px; gap: 6px;
+}
+.meme-preset-more {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px;
+}
+.meme-preset-more.hidden { display: none; }
+.meme-preset-more-btn { padding: 0; font-size: 15px; line-height: 1; }
+.meme-preset-btn {
+  height: 32px; padding: 0 6px; margin: 0;
+  font-size: 12px; font-weight: 600;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.meme-preset-btn:disabled {
+  opacity: 0.35; color: var(--muted); cursor: not-allowed;
+}
+.meme-crop-actions {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+}
+.meme-crop-reset {
+  padding: 5px 8px; margin: 0; font-size: 12px; min-height: 30px;
+}
+.meme-dim-readout {
+  margin-inline-start: auto;
+  font-size: 12px; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.meme-dim-readout.is-invalid { color: var(--red, #e5484d); font-weight: 600; }
+.meme-size-presets { flex-wrap: wrap; }
+.meme-size-dims-row {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.meme-size-dims {
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.meme-size-input {
+  width: 68px; min-height: 30px; padding: 4px 7px; margin: 0;
+  border-radius: 7px; border: 1px solid var(--border);
+  background: var(--velvet-2); color: var(--text);
+  font-family: inherit; font-size: 12.5px;
+  font-variant-numeric: tabular-nums; box-sizing: border-box;
+}
+.meme-size-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.meme-size-input:disabled { opacity: 0.45; cursor: not-allowed; }
+.meme-size-sep, .meme-size-unit, .meme-size-label {
+  font-size: 12px; color: var(--muted); white-space: nowrap;
+}
+.meme-size-double { min-width: 36px; height: 30px; }
+.meme-size-reset { margin-inline-start: auto; }
+.meme-size-compress-col { display: flex; flex-direction: column; gap: 7px; }
+.meme-size-compress-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.meme-size-inline-group { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.meme-format-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.meme-quality-row { display: flex; align-items: center; gap: 8px; }
+.meme-quality-slider {
+  flex: 1 1 auto; min-width: 80px; margin: 0;
+  accent-color: var(--lav); cursor: pointer;
+}
+.meme-quality-slider:disabled { opacity: 0.4; cursor: not-allowed; }
+.meme-quality-val {
+  min-width: 34px; text-align: end;
+  font-size: 12px; font-weight: 600; color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.meme-size-summary {
+  font-size: 12px; line-height: 1.35; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  padding: 6px 9px; border-radius: 8px;
+  background: var(--velvet-2); border: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.meme-size-summary:empty { display: none; }
+.meme-size-summary.is-smaller { color: var(--text); }
+.meme-size-summary.is-larger {
+  color: var(--amber, #d97706);
+  border-color: color-mix(in srgb, var(--amber, #d97706) 45%, var(--border));
+}
+.meme-ink-group { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.meme-ink-btn {
+  width: 24px; height: 24px; padding: 0;
+  border-radius: 50%; cursor: pointer;
+  border: 2px solid transparent;
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+.meme-ink-btn:disabled { opacity: 0.4; cursor: default; }
+.meme-ink-white { background: #ffffff; border-color: #111111; }
+.meme-ink-black { background: #111111; border-color: #ffffff; }
+.meme-ink-yellow { background: #ffd83d; border-color: #111111; }
+.meme-ink-btn.is-active {
+  box-shadow: 0 0 0 2px var(--velvet-1), 0 0 0 4px var(--lav);
+}
+.meme-hint { margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted); }
+.meme-hint:empty { display: none; }
+.meme-err { margin: 0; font-size: 12px; }
+.meme-err:empty { display: none; }
+.meme-foot {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; flex-wrap: wrap; margin-top: 2px;
+}
+/* APPLY STAYS IN SIGHT ON A SHORT SCREEN. Below about 500px the dialog cannot hold the
+   picture at its smallest and every control, so it scrolls; the row with Cancel and Apply
+   is held at its bottom edge rather than scrolled out of reach. It reaches through the
+   card's bottom padding (16px, 20px in the tab) so nothing scrolls by beneath it. It has
+   a surface and an edge only while the card scrolls (memeify.js sizeStage marks it): on
+   a tall screen it is the plain row it always was, with no band behind it. */
+.meme-modal .meme-foot {
+  position: sticky; bottom: -16px; z-index: 3;
+  margin: 2px -16px -16px; padding: 10px 16px 16px;
+  border-top: 1px solid transparent;
+}
+.meme-modal.is-overflowing .meme-foot { background: var(--velvet-2); border-top-color: var(--border); }
+.compose-page .meme-modal .meme-foot { bottom: -20px; margin: 2px -20px -20px; padding: 10px 20px 20px; }
+.meme-foot-left, .meme-foot-right { display: flex; align-items: center; gap: 6px; }
+.meme-foot-right { margin-inline-start: auto; }
+.meme-foot .ghost,
+.meme-foot .primary { padding: 8px 13px; font-size: 13px; margin: 0; }
+.meme-foot .meme-icon-foot {
+  width: 34px; height: 34px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.meme-icon-foot svg { width: 16px; height: 16px; display: block; }
+.meme-foot .meme-reset-btn { padding: 8px 10px; }
 /* The way out of Saved drafts: a real button with the composer's feather, full width like the
    relay buttons above it (AGENTS.md row grammar), so it is not mistaken for a hint. */
-.drafts-back { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
-.drafts-back svg { width: 16px; height: 16px; flex-shrink: 0; }
+.drafts-back, .drafts-new { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.drafts-back svg, .drafts-new svg { width: 16px; height: 16px; flex-shrink: 0; }
 /* The way into the tab takes the folder's place in the corner, left of the close box: the
    folder is how you got here, so it is the slot that is free. The title keeps clear of both. */
 .drafts-title { padding-inline-end: 72px; }
+/* HOW FULL THE SHELF IS (buildShelfMeter): a count and a thin bar under the Saved drafts
+   title, gold while there is room, then the warning color near the limit and red at it,
+   with the reason in words below. Shared by the panel and the full-size composer. */
+.draft-shelf { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; }
+.draft-shelf-label { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.draft-shelf-bar {
+  height: 6px; border-radius: 999px; overflow: hidden;
+  background: rgba(var(--border-rgb), 0.18);
+}
+.draft-shelf-fill { display: block; height: 100%; border-radius: inherit; background: var(--gold); }
+.draft-shelf.is-warn .draft-shelf-fill { background: var(--warn); }
+.draft-shelf.is-full .draft-shelf-fill { background: var(--red); }
+.draft-shelf-warn { margin: 0; font-size: 12px; line-height: 1.4; color: var(--warn); }
+.draft-shelf.is-full .draft-shelf-warn { color: var(--red); }
+/* New draft above the way back, both full width (the panel's .actions is a column). */
+.compose-drafts-new { margin-top: 12px; }
+.compose-drafts-new + .compose-drafts-back { margin-top: 8px; }
 /* The open draft's own parts, put away while the list of other drafts is up (showTab). */
 .drafts-away { display: none !important; }
 .compose-drafts-pane {
@@ -3925,6 +5360,14 @@ html.compose-booting .compose-brand { visibility: hidden; }
 /* The mark on a row with a copy on relays, at the time's size, touching it. */
 .saved-draft-mark { flex-shrink: 0; display: inline-flex; color: var(--muted); }
 .saved-draft-mark svg { width: 12px; height: 12px; }
+/* Edited since it was saved to the relays: the copy there is older. A dot on the cloud in
+   the warning color, the words in its title and label. */
+.saved-draft-mark.is-stale { position: relative; color: var(--warn); }
+.saved-draft-mark.is-stale::after {
+  content: ''; position: absolute; top: -1px; right: -2px;
+  width: 5px; height: 5px; border-radius: 50%; background: var(--warn);
+}
+.saved-drafts-here { margin-top: 2px; }
 .saved-draft-current { border-style: dashed; }
 /* Drafts on relays: their own block under the local list, words and buttons stacked
    full width (AGENTS.md row grammar), never beside the rows. */
@@ -3987,7 +5430,7 @@ html.compose-booting .compose-brand { visibility: hidden; }
   background: color-mix(in srgb, currentColor 14%, transparent);
 }
 .compose-done-mark svg { width: 26px; height: 26px; }
-.compose-done-title { margin: 6px 0 0; font-size: 20px; }
+.compose-done-title { margin: 6px 0 0; font-family: var(--font-display); font-weight: 700; line-height: 1.3; font-size: calc(20px * var(--display-scale, 1)); }
 .compose-done-sub { margin: 0; color: var(--muted); font-size: 13px; }
 /* The relay answer, collapsed: the count is the summary, the relays that took it and the ones
    that did not are inside. No transition, so there is nothing for reduce-motion to switch off. */
@@ -4004,6 +5447,63 @@ html.compose-booting .compose-brand { visibility: hidden; }
 /* The same row in the panel's post banner: left-aligned under the message, the stacked
    banner's full width, the way its other rows sit. */
 .post-banner-relays { margin: 2px 0 4px; text-align: start; }
+/* Per-relay read-back check ("Check my note"): compact list that reads cleanly both
+   centered on the tab's receipt and full-width inside the 300px panel banner. */
+.relay-check-report { width: 100%; max-width: 360px; }
+.post-banner-relays.relay-check-report { max-width: none; }
+.relay-check-list {
+  list-style: none; margin: 8px 0 0; padding: 6px 10px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: var(--card, transparent);
+  display: flex; flex-direction: column; gap: 5px;
+  text-align: start;
+}
+.relay-check-row {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12px; line-height: 1.35;
+}
+.relay-check-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
+  background: var(--muted);
+}
+.relay-check-row.is-serving .relay-check-dot { background: var(--success); }
+.relay-check-row.is-missing .relay-check-dot,
+.relay-check-row.is-failed .relay-check-dot { background: var(--warn); }
+.relay-check-host {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--text); font-family: var(--font-mono); font-size: 11.5px;
+}
+.relay-check-status { flex-shrink: 0; font-weight: 500; color: var(--muted); }
+.relay-check-row.is-serving .relay-check-status { color: var(--success); }
+.relay-check-row.is-missing .relay-check-status,
+.relay-check-row.is-failed .relay-check-status { color: var(--warn); }
+.post-banner-relays-plain { margin: 0; font-size: 13px; color: var(--muted); text-align: start; }
+.post-banner-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.compose-done-links {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+  gap: 6px 16px; margin-top: 2px;
+}
+.post-banner-check,
+.post-banner-copy,
+.compose-done-check,
+.compose-done-copy {
+  background: none; border: 0; padding: 0;
+  font-family: inherit; font-size: 12px; font-weight: 500; line-height: 1.35;
+  color: var(--gold); cursor: pointer;
+  text-decoration: underline; text-underline-offset: 2px;
+}
+.post-banner-check:hover,
+.post-banner-copy:hover,
+.compose-done-check:hover,
+.compose-done-copy:hover { opacity: 0.85; }
+.post-banner-check:focus-visible,
+.post-banner-copy:focus-visible,
+.compose-done-check:focus-visible,
+.compose-done-copy:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; border-radius: 4px; }
+.post-banner-check:disabled,
+.compose-done-check:disabled { opacity: 0.6; cursor: default; text-decoration: none; }
+.post-banner-copy.is-copied,
+.compose-done-copy.is-copied { color: var(--success); text-decoration: none; }
 .compose-done-actions {
   display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
   gap: 10px; margin-top: 14px;
@@ -4068,6 +5568,17 @@ html.compose-booting .compose-brand { visibility: hidden; }
    because an offer the user never notices is not an offer, and the quiet ghost it
    wore first disappeared against the editor below it. */
 .attach-row { display: flex; margin: 0 0 6px; }
+/* Fixed at the top of the window over a long note in the full-size composer (see
+   placeAttachOffer in composer-core.js). A solid card under it, so the note's text does
+   not show through the offer floating above it. */
+/* Its slot holds the row's margin as well, so the height it keeps while the row is pinned
+   is the whole of the space the row took. */
+.attach-slot { display: flow-root; }
+.attach-row.is-pinned {
+  position: fixed; top: 16px; z-index: 60; margin: 0; box-sizing: border-box;
+  padding: 8px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--velvet-1); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
 .attach-row .attach-accept {
   color: var(--lav); border-color: var(--lav);
   background: rgba(var(--accent-rgb, 189, 161, 255), 0.09);
@@ -4320,11 +5831,14 @@ html.reduce-balance-motion .balances-hidden .pinned-balance-amt::after { animati
    overflow there is risky). Bottom margin clears the two corner buttons. */
 .wallet-card.chart-open .wallet-chart-slot {
   /* 96px trace + the range row above it + the meta line below, plus breathing room.
-     Was 150px, before the range selector existed. */
-  max-height: 190px; opacity: 1; margin: 14px -16px 30px;
+     Was 150px, before the range selector existed. 240px with the sats line under the
+     meta, which a long language wraps to two lines, inside Ben Day's taller band.
+     The bottom margin was 30px to clear the corner buttons; the sats line now takes 16px
+     of that band, set in from both sides so it stays between the buttons. */
+  max-height: 240px; opacity: 1; margin: 14px -16px 14px;
 }
 /* Collapsed (scrolled) cards hide the chart — the compact card is a summary. Zero the
-   WHOLE margin, not just margin-top: the open rule sets a 30px bottom margin to clear
+   WHOLE margin, not just margin-top: the open rule sets a bottom margin to clear
    the corner buttons, and leaving it behind pads out the mini card. */
 .wallet-card.compact .wallet-chart-slot { max-height: 0; opacity: 0; margin: 0; }
 .wallet-card.compact .wallet-chart-btn { display: none; }
@@ -4350,6 +5864,11 @@ html.reduce-balance-motion .balances-hidden .pinned-balance-amt::after { animati
 .wallet-chart-delta.down { color: var(--red); }
 .wallet-chart-price { color: var(--text-2); font-variant-numeric: tabular-nums; }
 .wallet-chart-lowhigh { font-variant-numeric: tabular-nums; opacity: 0.8; }
+/* The same figures in sats, under the price's: in the band the corner buttons sit in, so
+   inset past them (10px in, 30px wide, and a little air) on both sides. */
+/* Specific enough to outrank a theme's own .wallet-chart-meta padding (Ben Day, Turnstile),
+   which would otherwise run the line under the buttons. */
+.wallet-card .wallet-chart > .wallet-chart-meta.wallet-chart-sats { padding: 0 48px; margin-top: 1px; }
 
 /* ---- range selector ---- */
 .wallet-chart-ranges {
@@ -4387,6 +5906,7 @@ html.reduce-balance-motion .balances-hidden .pinned-balance-amt::after { animati
   font-size: 11.5px; line-height: 1.1; color: var(--text);
   font-variant-numeric: tabular-nums;
 }
+.wallet-chart-scrub-sats { font-size: 10px; line-height: 1.1; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .wallet-chart-scrub-time { font-size: 9.5px; line-height: 1.1; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) {
   .wallet-chart-mark { transition: none; }
@@ -4478,6 +5998,9 @@ html.reduce-balance-motion .balances-hidden .pinned-balance-amt::after { animati
   transform: translateY(var(--display-ink-nudge, -0.08em));
 }
 .wallet-balance.loading { animation: balance-pulse 1.1s ease-in-out infinite; }
+/* Held at a dim, steady figure instead, which still reads as not yet arrived. */
+@media (prefers-reduced-motion: reduce) { .wallet-balance.loading { animation: none; opacity: 0.55; } }
+html.reduce-balance-motion .wallet-balance.loading { animation: none; opacity: 0.55; }
 /* "1 BTC = 1 BTC", the chart button's answer in Bitcoin-only mode (sidepanel.js,
    showBtcJoke). Thirteen characters, as long as the longest fiat balance, so it is set
    at 0.8em: at full size Werkstätte's Syncopate runs it to the card's edge, and 0.8em
@@ -4749,7 +6272,7 @@ html .balances-hidden .wallet-balance.btc-joke::after { content: none; }
   background: linear-gradient(180deg, var(--velvet-1), var(--velvet-2));
   border: 1px solid var(--border); border-radius: 10px; padding: 9px 10px; color: var(--text);
 }
-.btc-sweep-dest:focus { border-color: var(--gold-soft); outline: none; }
+.btc-sweep-dest:focus { border-color: var(--gold-soft); }
 .btc-sweep-scan {
   flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
   width: 38px; height: 38px; border-radius: 10px; cursor: pointer;
@@ -4789,7 +6312,9 @@ html .balances-hidden .wallet-balance.btc-joke::after { content: none; }
 /* centered loading/empty/error state inside list cards */
 .list-state {
   text-align: center; padding: 18px 14px; margin: 0;
-  color: var(--faint); font-size: 13px;
+  /* --muted, not --faint: this is a sentence to read ("No sites have connected yet"),
+     and faint ink on the capsule measured 2.4 to 3.3:1 in seven themes. */
+  color: var(--muted); font-size: 13px;
   border: 1px solid var(--border); border-radius: 12px;
   background: linear-gradient(180deg, var(--velvet-1), var(--velvet-2)); box-shadow: var(--sheen);
 }
@@ -4808,7 +6333,7 @@ html .balances-hidden .wallet-balance.btc-joke::after { content: none; }
 .wallet-restore-block .hint { text-align: center; }
 .wallet-or {
   display: flex; align-items: center; gap: 10px;
-  margin: 0 0 12px; color: var(--faint); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em;
+  margin: 0 0 12px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em;
 }
 .wallet-or::before, .wallet-or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 
@@ -4865,9 +6390,9 @@ html .balances-hidden .wallet-balance.btc-joke::after { content: none; }
   color: var(--text); border: 1px solid var(--border);
   background: var(--input-bg, linear-gradient(180deg, rgba(8, 2, 20, 0.6), rgba(20, 4, 40, 0.6)));
 }
-.rizful-code::placeholder { color: var(--faint); letter-spacing: normal; }
+.rizful-code::placeholder { color: var(--placeholder, var(--faint)); letter-spacing: normal; }
 .rizful-code:focus {
-  outline: none; border-color: var(--border-strong);
+  border-color: var(--border-strong);
   box-shadow: 0 0 0 3px var(--focus-ring, rgba(203, 161, 78, 0.16));
 }
 /* Sits below the buttons, above the modal's bottom edge — visible without standing
@@ -4916,7 +6441,9 @@ html .balances-hidden .wallet-balance.btc-joke::after { content: none; }
   color: var(--text-2); background: var(--hover-soft); border: 1px solid var(--border);
 }
 .preset-chip:hover { border-color: var(--gold-soft); }
-.preset-chip.active { color: var(--chip-ink, var(--btn-primary-text, #1a0d33)); background: var(--accent-fill, var(--gold)); border-color: var(--accent-fill, var(--gold)); }
+/* The edge in --gold, the accent's ink: on a light theme the bright fill alone was
+   1.8 to 2.9:1 against the panel, too close to tell which chip is chosen. */
+.preset-chip.active { color: var(--chip-ink, var(--btn-primary-text, #1a0d33)); background: var(--accent-fill, var(--gold)); border-color: var(--gold); }
 
 /* receive: waiting + success states */
 .recv-waiting { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); }
@@ -4958,6 +6485,8 @@ html .balances-hidden .wallet-balance.btc-joke::after { content: none; }
   border: 2px solid rgba(var(--border-rgb), 0.16); border-top-color: var(--lav);
   animation: spin 0.8s linear infinite;
 }
+/* A still arc, dimmed, as the panel's other spinners do with reduced motion. */
+@media (prefers-reduced-motion: reduce) { .recv-spinner, .ac-spinner { animation: none; opacity: 0.5; } }
 .recv-success { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 0 0; margin-bottom: 24px; }
 .recv-check {
   width: 56px; height: 56px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
@@ -4975,7 +6504,7 @@ html .balances-hidden .wallet-balance.btc-joke::after { content: none; }
   background: linear-gradient(180deg, rgba(var(--accent-rgb), 0.16), rgba(var(--accent-rgb), 0.08));
   border: 1px solid var(--gold-soft);
 }
-.post-banner-msg { font-size: 13px; color: var(--text); }
+.post-banner-msg { font-family: var(--font-display); font-weight: 700; line-height: 1.3; font-size: calc(18px * var(--display-scale, 1)); color: var(--text); }
 .post-banner-link {
   display: inline-flex; align-items: center; gap: 5px; margin-inline-start: auto;
   color: var(--gold); font-weight: 600; font-size: 13px; text-decoration: none; white-space: nowrap;
@@ -5073,6 +6602,28 @@ html .balances-hidden .wallet-balance.btc-joke::after { content: none; }
 
 /* nsec/ncryptsec tabs (key backup modal) */
 .modal-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 4px 0 14px; }
+/* TABS OVER A SCROLLING LIST (the bell's All and Polls, the Library) SIT ON THE LIST. The bar's
+   own margin and the sheet's 9px gap left a band of empty sheet between the line and the rows;
+   now the list scrolls up to the line. The line runs as wide as the rows, which reach 8px past
+   the list on each side (.notif-item, .bm-item): 8px out where they start, and level where
+   they end, since the scrollbar's 9px is there. Its room is kept with or without a scrollbar
+   (scrollbar-gutter below), so the two edges meet on a short list too. Logical sides, so a
+   right-to-left panel, which puts the scrollbar on the left, mirrors it. */
+.modal-sheet > .modal-tabs:has(~ .notif-scroll, ~ .bm-scroll) { margin-bottom: -9px; margin-inline: -8px 1px; }
+.modal-tabs ~ .notif-scroll, .modal-tabs ~ .bm-scroll { scrollbar-gutter: stable; }
+/* Breathing room before each bell tab page (All, Notes, Reactions, Zaps, Polls) inside the
+   scroll pane, so the viewport and scrollbar stay flush with the tab divider while content
+   starts cleanly below it and still scrolls all the way up to the line. */
+.modal-tabs ~ .notif-scroll { padding-top: 14px; }
+.modal-tabs ~ .notif-scroll > .notif-list, .modal-tabs ~ .bm-scroll > .bm-list:first-child { margin-top: 0; }
+/* Notes and Reactions hide the zap chart, so .notif-list starts at the top of the pane.
+   Each .notif-item already carries 10px of top padding, so offset most of it to keep the
+   first visible row aligned with the zap chart and polls card (~14-16px below the divider)
+   instead of stacking 14px + 10px into a 24px gap. */
+.modal-tabs ~ .notif-scroll > .zap-activity-section.hidden + .notif-list { margin-top: -8px; }
+/* A list picker above the rows (the Library's Bookmarks and Reads) keeps the room a row's own
+   padding gives its first line, so it does not sit on the line. */
+.modal-tabs ~ .bm-scroll > select.bm-pick:first-child { margin-top: 10px; }
 .modal-tab {
   flex: 1;
   position: relative;
@@ -5175,7 +6726,9 @@ html .balances-hidden .wallet-balance.btc-joke::after { content: none; }
 }
 .menu-item:hover { background: var(--hover-medium); }
 .menu-item svg { width: 18px; height: 18px; flex-shrink: 0; color: var(--muted); }
-.menu-item.danger { color: var(--red); }
+/* A row in red, not a button: the shared .danger button rule would otherwise leave its
+   drop shadow and tracking on it. */
+.menu-item.danger { color: var(--red); box-shadow: none; letter-spacing: normal; }
 .menu-item.danger svg { color: var(--red); }
 
 /* ===== dev build indicator ===== */
@@ -5432,6 +6985,29 @@ html:has(#view-approval:not(.hidden)) .toasts {
    which it would chop mid-word. The value is clamped in JS so it cannot grow the card;
    nothing here is made smaller to fit. Mirrors the same rule in prompt.html. */
 .card .row.prose span:last-child { word-break: break-word; font-family: inherit; min-width: 0; }
+.card .row.muted-val span:last-child { color: var(--muted); font-style: italic; }
+.card .pay-invoice { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); text-align: center; }
+.card .pay-invoice-box { margin-top: 8px; text-align: start; }
+.card .pay-invoice-raw {
+  background: rgba(var(--well-rgb), 0.6); border-radius: 8px; padding: 8px 10px;
+  font-family: var(--font-mono); font-size: 11px; line-height: 1.45;
+  color: var(--muted); overflow-wrap: anywhere; max-height: 110px; overflow: auto;
+  user-select: all;
+}
+.card .pay-invoice-copy {
+  margin-top: 6px; padding: 4px 10px; border-radius: 7px;
+  border: 1px solid var(--border); background: transparent; color: var(--text);
+  font-family: var(--font-ui); font-size: 11.5px; cursor: pointer;
+}
+.card .pay-invoice-copy:hover { border-color: var(--border-strong); background: rgba(var(--border-rgb), 0.08); }
+.pay-disable { margin-top: 10px; font-size: 11.5px; line-height: 1.45; color: var(--muted); text-align: center; }
+.pay-disable-btn {
+  display: inline; width: auto; padding: 0; border: none; border-radius: 0;
+  background: none; color: var(--muted); font: inherit; font-weight: 500; letter-spacing: 0;
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+.pay-disable-btn:hover { color: var(--text); }
+.pay-disable-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 /* Encrypt/decrypt counterparty: @name on top, npub beneath as a verifiable key. */
 .card .row .peer-val { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .card .row .peer-val .peer-name { font-family: var(--font-ui); font-weight: 600; }
@@ -5597,31 +7173,6 @@ html:has(#view-approval:not(.hidden)) .toasts {
 }
 .batch-member-text { font-size: 12.5px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
 .approval-batch-note { font-size: 12.5px; line-height: 1.45; color: var(--muted); margin: 8px 2px 0; }
-/* one-time explainer for multi-account (shared-identity) signing */
-.shared-headsup {
-  margin: 2px 0 14px; padding: 11px 12px; border-radius: 10px;
-  background: rgba(var(--accent-rgb), 0.1); border: 1px solid var(--gold-soft); text-align: start;
-}
-.shared-headsup-title {
-  display: flex; align-items: center; gap: 7px;
-  color: var(--gold); font-weight: 700; font-size: 13px; margin-bottom: 6px;
-}
-.shared-headsup-title svg { width: 15px; height: 15px; }
-.shared-headsup-body { margin: 0 0 10px; color: var(--text-2); font-size: 12px; line-height: 1.45; }
-.shared-headsup-btn {
-  display: block; width: 100%; padding: 8px; border-radius: 8px; cursor: pointer;
-  background: rgba(var(--accent-rgb), 0.16); border: 1px solid var(--gold-soft);
-  color: var(--gold); font-weight: 600; font-size: 12.5px;
-}
-.shared-headsup-btn:hover { filter: brightness(1.12); }
-/* The two answers sit on one row: Got it collapses the card, "Don't show this
-   again" ends the note. The quiet twin is un-filled so the primary read of the row
-   stays the acknowledgment, not the refusal. */
-.shared-headsup-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.shared-headsup-btn-quiet {
-  background: none; border: 1px solid var(--border); color: var(--muted);
-}
-.shared-headsup-btn-quiet:hover { filter: none; color: var(--text); border-color: var(--gold-soft); }
 /* compact reminder once the explainer has been dismissed */
 /* One centered line above "Signing as". Block, not flex: as a flex row its sentences
    became side-by-side columns in a 300px card. */
@@ -5633,7 +7184,7 @@ html:has(#view-approval:not(.hidden)) .toasts {
 /* The capsule IS the account switch when another account can be picked: the toggle
    button covers it (its words stay for screen readers), and a chevron says it opens. */
 .approval-capsule.switchable { cursor: pointer; padding-inline-end: 38px; }
-.approval-capsule.switchable:hover { border-color: var(--gold-soft); }
+.approval-capsule.switchable:not(.disabled):hover { border-color: var(--gold-soft); }
 .approval-capsule.switchable::after {
   content: ''; position: absolute; inset-inline-end: 18px; top: 50%; width: 7px; height: 7px;
   border-inline-end: 2px solid var(--lav); border-bottom: 2px solid var(--lav);
@@ -5644,7 +7195,9 @@ html:has(#view-approval:not(.hidden)) .toasts {
   position: absolute; inset: 0; z-index: 1; margin: 0; padding: 0; border: 0; border-radius: inherit;
   background: none; cursor: pointer; color: transparent; font-size: 0;
 }
-.approval-capsule .approval-switch-toggle:focus-visible { outline: 2px solid var(--gold-soft); outline-offset: 2px; }
+.approval-capsule.disabled .approval-switch-toggle,
+.approval-capsule .approval-switch-toggle:disabled { cursor: default; pointer-events: none; }
+.approval-capsule .approval-switch-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .approval-switch-menu {
   text-align: start;
   background: linear-gradient(180deg, var(--velvet-1), var(--velvet-2));
@@ -5663,6 +7216,30 @@ html:has(#view-approval:not(.hidden)) .toasts {
 /* center the capsule's avatar + text as a group */
 .approval-capsule { margin-bottom: 0; justify-content: center; }
 .approval-capsule .aa-info { text-align: center; }
+/* Composer "Posting as" / "Commenting as" account selector — shares the signing card's
+   capsule and switch-menu format (.active-account.approval-capsule + .approval-switch-menu)
+   at a compact scale so the editor stays visible above the fold. */
+.compose-account { margin: 2px 0 12px; }
+.compose-account .approval-as { text-align: start; margin-bottom: 6px; }
+.compose-account .approval-capsule {
+  justify-content: flex-start; gap: 10px; padding: 9px 12px; border-radius: 12px;
+}
+.compose-account .approval-capsule.switchable { padding-inline-end: 36px; }
+.compose-account .approval-capsule.switchable::after { inset-inline-end: 14px; }
+.compose-account .aa-avatar { width: 36px; height: 36px; }
+.compose-account .aa-info { text-align: start; flex: 1; min-width: 0; }
+.compose-account .aa-label {
+  font-size: calc(15px * var(--display-scale, 1));
+  line-height: 1.25;
+}
+.compose-account .aa-npub {
+  font-size: 11px; margin-top: 2px; word-break: normal;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.compose-account .approval-switch-menu { margin: 6px 0 0; max-height: 220px; overflow-y: auto; }
+.compose-account .approval-capsule.disabled { cursor: default; opacity: 0.72; }
+.compose-account .approval-capsule.disabled::after { opacity: 0.4; }
+.compose-head .compose-account { flex: 1; max-width: 340px; margin: 0; }
 /* Breathing room so the PIN field doesn't crowd the Unlock/Allow buttons. */
 #approval-unlock { margin-bottom: 14px; }
 .approval-actions { display: flex; flex-direction: column; gap: 8px; }
@@ -5798,6 +7375,16 @@ html:has(#view-approval:not(.hidden)) .toasts {
   cursor: default;
 }
 .payment-status.hidden { display: none; }
+/* A sheet stops at the top of the highest bar at the foot (the mine, a payment, the relax
+   timer) while any is up, so they stay in sight under the bell or a profile. The inset is
+   measured by placeFootInset in sidepanel.js; only while the main view is the one
+   showing, since the bars live there. */
+html:has(#view-main:not(.hidden) > :is(#mining-status, #payment-status, #network-status, #relax-status):not(.hidden)) .modal-overlay {
+  bottom: var(--foot-bar-inset, 0px);
+}
+/* The timer's +N list opens upward into the space the sheet covers. Drawn over the
+   overlay (100), or it would open behind the sheet where nobody could see it. */
+html:has(#view-main:not(.hidden) > #relax-status:not(.hidden)) .relax-status-list { z-index: 101; }
 .payment-status-glyph { flex: 0 0 auto; display: flex; color: var(--gold); }
 .payment-status-glyph svg { width: 15px; height: 15px; }
 /* In flight: the shared spinner idiom. A payment has no measurable progress to
@@ -5807,6 +7394,12 @@ html:has(#view-approval:not(.hidden)) .toasts {
 .payment-status-glyph.bad { color: var(--red); }
 .payment-status-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .payment-status-line { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+/* The network bar's line is translated text: one line, then the ellipsis. */
+.network-status-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Its count: the figures bold in the text color, the slash plain and spaced between them. */
+.network-status-count { padding: 2px 10px; }
+.network-status-count b { font-weight: 700; color: var(--text); }
+.network-status-of { margin: 0 5px; }
 /* The failure's own message, or the host a website payment is moving money for.
    Page-controlled text of any length: truncates like the mining bar's who-line. */
 .payment-status-sub {
@@ -5818,6 +7411,7 @@ html:has(#view-approval:not(.hidden)) .toasts {
    Two lines, then the ellipsis. The host line of a payment still in flight stays on one. */
 .payment-status.is-failed .payment-status-sub {
   white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
 /* More than one payment in the air at once (a boost is several keysends back to
    back): the line shows the newest, this chip counts the rest. */
@@ -5833,6 +7427,10 @@ html:has(#view-approval:not(.hidden)) .toasts {
 #view-main.mining-active.payment-active .fab { bottom: 114px; }
 #view-main.relax-active.payment-active .fab { bottom: 128px; }
 #view-main.mining-active.relax-active.payment-active .fab { bottom: 178px; }
+/* With the network bar up, the button rides on the measured height of every bar under it
+   (placeFootInset) rather than on four more fixed combinations. The doubled id outranks those
+   combinations, which carry up to four classes. */
+#view-main#view-main.network-active .fab { bottom: calc(var(--foot-bar-inset, 50px) + 14px); }
 
 .relax-status {
   flex-shrink: 0; display: flex; flex-direction: column; gap: 7px;
@@ -5850,7 +7448,7 @@ html:has(#view-approval:not(.hidden)) .toasts {
   font: inherit; font-size: 11px; font-weight: 700; line-height: 18px; font-variant-numeric: tabular-nums;
 }
 .relax-status-more:hover, .relax-status-more[aria-expanded="true"] { background: color-mix(in srgb, currentColor 26%, transparent); }
-.relax-status-more:focus-visible { outline: 2px solid var(--gold-soft); outline-offset: 2px; }
+.relax-status-more:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* The list: a sheet laid over the panel above the bar, one row per other window. Over
    the compose button too, which sits at z-index 50. */
 .relax-status-list {
@@ -6335,7 +7933,8 @@ html:has(#view-approval:not(.hidden)) .toasts {
   font-family: var(--font-ui); font-size: 12.5px; color: var(--text-2); cursor: pointer;
 }
 .notif-more-item svg { width: 14px; height: 14px; flex-shrink: 0; color: var(--muted); }
-.notif-more-item span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A set line height, so a letter drawn from a fallback font (Polish ł) does not make its row taller. */
+.notif-more-item span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 16px; }
 .notif-more-item:hover { color: var(--text); background: var(--hover-medium); border-color: var(--border-strong); }
 /* The poll results sheet's ⋮, at the end of the question's line as it sits in a
    notification row: the question takes the width and wraps, the button keeps its size.
@@ -6410,6 +8009,57 @@ html:has(#view-approval:not(.hidden)) .toasts {
    spent, not unavailable. */
 .notif-act.done { color: var(--gold); cursor: default; }
 .notif-act.done:hover { background: none; border-color: transparent; color: var(--gold); }
+/* A note's bolt while your zap of it is in flight, and once one has gone through (zapMarks
+   in sidepanel.js). Lit, not dimmed: the plain :disabled fade would read as "can't zap",
+   when the truth is "a zap is on its way". Zapped stays tappable, so it keeps the hover. */
+.notif-act.zapping:disabled, .peek-bolt.zapping:disabled { opacity: 1; cursor: progress; color: var(--gold); }
+.notif-act.zapping, .peek-bolt.zapping { animation: balance-pulse 1.2s ease-in-out infinite; }
+.notif-act.zapped { color: var(--gold); }
+/* With the amount you zapped beside the bolt: the button widens to hold it, rather than
+   the number shrinking to fit a 30px square. */
+.notif-act.has-amt { width: auto; min-width: 30px; padding-inline: 7px 8px; gap: 4px; }
+.notif-act .zap-amt { font-size: 12px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* The heart once you have reacted to the note, from this panel or another client. */
+.notif-act.reacted { color: var(--gold); }
+/* Reply and repost once you have replied, or reposted or quoted (markMyAnswer). */
+.notif-act.replied, .notif-act.reposted { color: var(--gold); }
+/* LIT IS MORE THAN A COLOR. In several themes the gold sits close to the resting icon's
+   color, and a lit heart, bolt, reply or repost was easy to miss beside one at rest. So a
+   lit button also takes a soft gold ground, which reads in every theme whatever its hues,
+   and the heart fills, as a heart you have given does in every client. No ring: that is
+   .open's, the button whose form is showing below the row. */
+.notif-act.reacted, .notif-act.zapped, .notif-act.replied, .notif-act.reposted {
+  background: color-mix(in srgb, var(--gold) 16%, transparent);
+}
+.notif-act.reacted svg { fill: currentColor; }
+/* THE POP AS A BUTTON FIRST LIGHTS (litPop in sidepanel.js), from an answer sent here. Small
+   and over in under half a second, each in its glyph's own terms: the heart beats, the
+   reply bubble hops, the repost arrows turn once (the glyph is symmetric, so it lands as it
+   began). The bolt has its burst already. The gold ground fades in through the button's
+   own background transition. */
+.notif-act.lit-pop.reacted svg { animation: lit-pop-beat 0.42s cubic-bezier(0.3, 0.7, 0.4, 1.4); }
+.notif-act.lit-pop.replied svg { animation: lit-pop-hop 0.4s ease-out; }
+.notif-act.lit-pop.reposted svg { animation: lit-pop-turn 0.45s cubic-bezier(0.4, 0, 0.2, 1); }
+@keyframes lit-pop-beat { 0% { transform: scale(1); } 40% { transform: scale(1.28); } 70% { transform: scale(0.94); } 100% { transform: scale(1); } }
+@keyframes lit-pop-hop { 0%, 100% { transform: translateY(0); } 40% { transform: translateY(-3px) scale(1.1); } 75% { transform: translateY(0.5px); } }
+@keyframes lit-pop-turn { from { transform: rotate(0); } to { transform: rotate(180deg); } }
+/* Sending (actSending): the bolt's in-flight look, gold and pulsing, until the relays answer. */
+.notif-act.sending:disabled { opacity: 1; cursor: progress; color: var(--gold); }
+.notif-act.sending { animation: balance-pulse 1.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .notif-act.sending { animation: none; } }
+html.reduce-balance-motion .notif-act.sending { animation: none; }
+@media (prefers-reduced-motion: reduce) { .notif-act.lit-pop svg { animation: none; } }
+html.reduce-balance-motion .notif-act.lit-pop svg { animation: none; }
+@media (prefers-reduced-motion: reduce) { .notif-act.zapping, .peek-bolt.zapping { animation: none; } }
+html.reduce-balance-motion .notif-act.zapping,
+html.reduce-balance-motion .peek-bolt.zapping { animation: none; }
+/* The burst when the zap lands (zapBurst in sidepanel.js): a canvas centered on the
+   bolt, larger than it, over its neighbors, and never in the way of a tap. */
+.notif-act[data-zap-note], .peek-bolt { position: relative; }
+.zap-burst {
+  position: absolute; left: 50%; top: 50%; width: 160px; height: 160px;
+  margin: -80px 0 0 -80px; pointer-events: none; z-index: 5;
+}
 .notif-zap { margin-top: 8px; }
 
 /* ===== the reaction picker ===== */
@@ -6544,7 +8194,7 @@ html:has(#view-approval:not(.hidden)) .toasts {
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-.poll-option-input:focus { outline: none; border-color: var(--gold-soft); }
+.poll-option-input:focus { border-color: var(--gold-soft); }
 .poll-option-x {
   flex-shrink: 0;
   display: flex;
@@ -6893,7 +8543,7 @@ button.poll-bar-head {
 .post-banner-btn {
   background: none;
   border: 0;
-  font: inherit;
+  font-family: inherit;
   cursor: pointer;
 }
 
@@ -6915,6 +8565,9 @@ button.poll-bar-head {
 .post-banner-actions .post-banner-link {
   flex: 1 1 auto;
   justify-content: center;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
   /* margin-left: auto is what pushes the single link to the right of a one-row banner.
      In this row the two actions share the width, so it has to go. */
   margin-inline-start: 0;
@@ -6998,7 +8651,7 @@ button.poll-bar-head {
 .gif-search,
 .emoji-picker-search { padding: 8px 11px; font-size: 14px; }
 .gif-search:focus,
-.emoji-picker-search:focus { outline: none; border-color: var(--gold-soft); }
+.emoji-picker-search:focus { border-color: var(--gold-soft); }
 /* THE EMOJI PICKER, in the GIF picker's card. The search field is the one flexible thing
    in its row, min-width: 0 so it shrinks beside the close button, which keeps its size.
    The grid and tabs are the reaction picker's own; only the scroller differs, because
@@ -7283,7 +8936,8 @@ a.thread-anc:hover { background: var(--hover-soft); color: var(--text); }
 /* ---- Articles and recipes in the expanded composer (longform.js) ---- */
 /* Note | Article | Recipe: a segmented switch under the account row. */
 .compose-modes {
-  display: inline-flex; align-self: flex-start; gap: 2px; padding: 3px;
+  /* Wraps rather than running off a narrow window: every tab stays on screen. */
+  display: inline-flex; flex-wrap: wrap; max-width: 100%; align-self: flex-start; gap: 2px; padding: 3px;
   border: 1px solid var(--border); border-radius: 12px; background: var(--input-bg, rgba(0, 0, 0, 0.15));
 }
 .compose-mode {
@@ -7294,6 +8948,12 @@ a.thread-anc:hover { background: var(--hover-soft); color: var(--text); }
 .compose-mode svg { width: 15px; height: 15px; flex-shrink: 0; }
 .compose-mode:hover { color: var(--text); }
 .compose-mode.active { background: var(--velvet-2, rgba(255, 255, 255, 0.08)); color: var(--lav); box-shadow: 0 1px 0 var(--border-strong); }
+/* The chosen tab is marked by more than its color: a bar under its label, like the panel's
+   tabs. Painted as a background, not an ::after, which the panel keeps for its traveling one. */
+.compose-mode.active {
+  background-image: linear-gradient(var(--lav), var(--lav));
+  background-size: calc(100% - 24px) 2px; background-position: center bottom 2px; background-repeat: no-repeat;
+}
 
 .lf-form { display: flex; flex-direction: column; gap: 14px; }
 /* The recipe's fields sit in a wrapper so Preview can hide them together; laid out as if it
@@ -7340,6 +9000,9 @@ a.thread-anc:hover { background: var(--hover-soft); color: var(--text); }
 .lf-chip-x svg { width: 12px; height: 12px; }
 .lf-chips .lf-chip-input { flex: 1; min-width: 120px; width: auto; border: none; background: none; padding: 4px; font-size: 14px; }
 .lf-chips .lf-chip-input:focus { box-shadow: none; }
+/* The chip box is the field; the bare input inside it is only where the typing goes. */
+.lf-chips .lf-chip-input:focus-visible { outline: none; }
+.lf-chips:has(.lf-chip-input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 0; }
 .lf-chip-hints { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .lf-chip-hint {
   background: none; border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px;
@@ -7364,7 +9027,8 @@ a.thread-anc:hover { background: var(--hover-soft); color: var(--text); }
   font: inherit; line-height: inherit; color: var(--text); outline: none;
 }
 .lf-list-actions { display: inline-flex; gap: 2px; flex-shrink: 0; }
-.lf-icon-btn { display: inline-flex; background: none; border: none; padding: 3px; color: var(--muted); cursor: pointer; border-radius: 6px; }
+/* 24px at least, the smallest target WCAG allows: these sit side by side with no room between. */
+.lf-icon-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; background: none; border: none; padding: 3px; color: var(--muted); cursor: pointer; border-radius: 6px; }
 .lf-icon-btn:hover:not(:disabled) { color: var(--text); }
 .lf-icon-btn:disabled { opacity: 0.3; cursor: default; }
 .lf-icon-btn svg { width: 15px; height: 15px; }
@@ -7372,7 +9036,7 @@ a.thread-anc:hover { background: var(--hover-soft); color: var(--text); }
 /* The grip that moves an item (listEditor): Zap Cooking's six dots, at the row's start. A
    line on the row's top or bottom edge says where a dragged item lands, drawn as an inset
    shadow so nothing shifts while dragging; the item being moved fades. */
-.lf-list-item .lf-list-grip { margin-inline-start: -6px; padding: 2px 0; cursor: grab; touch-action: none; }
+.lf-list-item .lf-list-grip { margin-inline-start: -10px; padding: 2px 0; cursor: grab; touch-action: none; }
 .lf-list-item .lf-list-grip:active { cursor: grabbing; }
 .lf-list-item .lf-list-grip svg { width: 16px; height: 16px; }
 .lf-list-item.is-dragging { opacity: 0.5; }
@@ -7523,3 +9187,155 @@ a.thread-anc:hover { background: var(--hover-soft); color: var(--text); }
 /* The Poll tab is how a poll starts here; its toolbar button would be a second way in. */
 .compose-sheet #compose-actions .compose-poll-add { display: none; }
 .compose-mode.is-off { opacity: 0.45; cursor: not-allowed; }
+
+/* A build that has not moved for a while: Retry and Cancel where the count was. */
+.network-status-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.network-status-actions.hidden { display: none; }
+
+/* A setting holding two parts for one account (Zaps): the account in the heading, each part
+   under a smaller one. */
+#view-settings .setting > h5 { font-size: 1em; font-weight: 600; margin: 1.1em 0 0.35em; }
+#view-settings .setting > h4 + h5 { margin-top: 0.2em; }
+
+/* An approval asked from a tab that is not in view (twin of prompt.html's .host-tab). */
+.approval-host-tab { font-size: 12.5px; color: var(--muted); margin: 0 0 4px; }
+.approval-host-tab-show { background: none; border: none; padding: 0; font: inherit; color: var(--lav); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+/* ===== the mute list (Profile) and the reason asked after a mute ===== */
+.mute-setting .mute-groups { display: flex; flex-direction: column; gap: 8px; }
+.mute-group-title { display: flex; align-items: center; margin: 10px 0 2px; }
+.mute-item { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.mute-avatar {
+  width: 30px; height: 30px; border-radius: 50%; overflow: hidden; flex-shrink: 0;
+  background: linear-gradient(180deg, var(--av-from), var(--av-to));
+}
+.mute-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+/* Prose: truncates on one line; the facts are each short. */
+.mute-sub {
+  display: flex; align-items: baseline; gap: 8px; margin-top: 2px; min-width: 0;
+  font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden;
+}
+.mute-sub > * { overflow: hidden; text-overflow: ellipsis; }
+.mute-public { color: var(--lav); font-weight: 600; flex-shrink: 0; }
+.mute-reason { min-width: 0; }
+.mute-view-note {
+  background: none; border: none; padding: 0; font: inherit; color: var(--lav);
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer; flex-shrink: 0;
+}
+/* The picker takes its own full-width row under the entry, never a slot beside it. */
+/* In the toast stack, but drawn like the panel's cards: the theme's surface, border and
+   ink, not a toast's fixed green. It holds a question and buttons, not a passing notice.
+   A column instead of a row, and no tap-anywhere-to-close, since it holds buttons. */
+.toast.mute-reason-offer {
+  flex-direction: column; align-items: stretch; gap: 8px; cursor: default;
+  background: linear-gradient(160deg, var(--velvet-1), var(--velvet-2));
+  border-color: var(--border-strong);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  padding: 14px;
+  gap: 0;
+  /* In and out like the panel's sheets (.modal): a small scale and a fade, on the same
+     timings, leaving faster than it arrives. Grows from its foot, where it sits. */
+  transform-origin: bottom center;
+  transform: scale(var(--modal-scale));
+  opacity: 0;
+  filter: none;
+  transition:
+    transform var(--modal-open-dur) var(--modal-ease),
+    opacity var(--modal-open-dur) var(--modal-ease);
+}
+.toast.mute-reason-offer.show { transform: scale(1); opacity: 1; filter: none; }
+.toast.mute-reason-offer.is-closing {
+  transform: scale(var(--modal-scale-close));
+  opacity: 0;
+  transition:
+    transform var(--modal-close-dur) var(--modal-ease),
+    opacity var(--modal-close-dur) var(--modal-ease);
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast.mute-reason-offer { transition: none !important; }
+}
+.mute-reason-head { display: flex; align-items: center; gap: 10px; }
+.mute-reason-head > svg { color: var(--lav); }
+.mute-reason-title { flex: 1; min-width: 0; }
+.mute-reason-close {
+  background: none; border: none; padding: 2px; color: var(--muted); cursor: pointer; display: inline-flex;
+}
+.mute-reason-close svg { width: 16px; height: 16px; }
+
+/* The picker: six reasons in rows that fill the width, then one row for Other. Chips keep
+   their size; each one grows to share its row, so every row ends at the same edge. */
+.mute-reason-picker { display: flex; flex-direction: column; gap: 6px; }
+.mute-reason-chips, .mute-reason-more { display: flex; flex-wrap: wrap; gap: 6px; }
+.mute-reason-chip {
+  flex: 1 1 auto; text-align: center;
+  padding: 7px 12px; border-radius: 999px; border: 1px solid var(--border);
+  background: var(--hover-faint); color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.mute-reason-chip[aria-pressed="true"] { border-color: var(--lav); color: var(--lav); }
+.mute-reason-chip.ghost { background: none; }
+.mute-reason-chip:disabled { opacity: 0.6; cursor: default; }
+.mute-reason-more[hidden], .mute-reason-other[hidden] { display: none; }
+/* Other, typing: the same row's place, the box taking what Save leaves. */
+.mute-reason-other { display: flex; gap: 6px; }
+.mute-reason-other .mute-reason-input { flex: 1; min-width: 0; }
+/* In the Profile's mute list the picker sits inside an export block, whose buttons are
+   full-width (.export-block .secondary): Save took the whole row and left the box none.
+   Save keeps its own width here, beside the box. */
+.export-block .mute-reason-other .secondary { width: auto; margin-bottom: 0; flex-shrink: 0; }
+
+/* The card: a header line, the question with its note, the picker, the opt-out. */
+.mute-reason-ask { margin: 6px 0 12px; }
+.mute-reason-q { font-weight: 600; }
+.mute-reason-note { margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--muted); }
+.mute-reason-foot { display: flex; justify-content: flex-end; margin-top: 10px; }
+.mute-reason-never {
+  background: none; border: none; padding: 2px 0; font: inherit; font-size: 12px; font-weight: 500;
+  color: var(--muted); cursor: pointer; text-decoration: underline; text-underline-offset: 2px;
+}
+/* On the Profile list, under its row. */
+.mute-item-picker { flex-basis: 100%; margin-top: 4px; }
+.mute-reason-other-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+.mute-reason-other-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+
+/* The mute list's block, spaced like Data recovery beside it: the summary, the buttons full
+   width, the groups, then the Mutable credit centered under them with its mark. */
+.mute-block .mute-status { margin: 0 0 10px; }
+.mute-block .mute-status[hidden] { display: none; }
+.mute-block .mute-groups { margin-top: 4px; }
+.mute-block .mute-groups:empty { display: none; }
+.mute-block .mutable-credit { margin-top: 8px; }
+.mutable-credit-line { display: inline-flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 5px; }
+.mutable-lockup { display: inline-flex; align-items: center; gap: 5px; }
+.mutable-mark { width: 16px; height: 16px; display: block; flex: none; }
+.mutable-name { color: var(--text); font-weight: 600; }
+.mutable-credit:hover span { text-decoration: none; }
+.mutable-credit:hover .mutable-credit-line { text-decoration: underline; }
+
+/* People only: a heading with the count, the sort beside it, and rows that open the person. */
+.mute-group-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 10px 0 2px; }
+.mute-group-head .mute-group-title { margin: 0; }
+.mute-sort { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); flex-shrink: 0; }
+.mute-sort select { width: auto; font-size: 13px; }
+.mute-item-person { cursor: pointer; }
+.mute-name {
+  background: none; border: none; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer;
+  max-width: 100%; text-align: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block;
+}
+.mute-others { margin-top: 10px; }
+.mute-others[hidden] { display: none; }
+
+/* The public mutes offer and its confirm: the words on their own full-width line, the
+   answers stretched beneath (the stacked-row rule in CLAUDE.md). */
+.mute-offer, .mute-confirm { margin: 0 0 12px; }
+.mute-offer[hidden], .mute-confirm[hidden] { display: none; }
+.mute-offer-line { margin: 0 0 8px; }
+.mute-confirm-title { margin: 0 0 4px; font-weight: 600; }
+.mute-confirm .hint { margin: 0 0 6px; }
+.mute-offer-actions { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.mute-offer-actions > button { width: 100%; }
+/* No word left alone on a last line, as elsewhere in the panel. */
+.mute-setting .hint, .mute-offer-line, .mute-confirm p { text-wrap: pretty; }
+
+/* Reply with Sidecar, while the post is looked for: the reply block's frame, holding one line. */
+.reply-target.reply-loading .reply-target-body { color: var(--muted); }

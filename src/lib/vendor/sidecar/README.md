@@ -1,3 +1,3 @@
-// Vendored verbatim from dmnyc/sidecar main (do not hand-edit; sync from upstream).
+// Vendored verbatim from upstream composer core at 2f8466cc (do not hand-edit; sync from upstream).
 
-// emoji-data.js: Sidecar's generated emoji table (self.SidecarEmoji), copied from dmnyc/sidecar main at cf29ba5f.
+// emoji-data.js: generated emoji table (self.SidecarEmoji), unchanged from cf29ba5f.
