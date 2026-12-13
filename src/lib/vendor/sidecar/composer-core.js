@@ -1,4 +1,4 @@
-// @ts-nocheck — vendored from dmnyc/sidecar main; do not type-check the upstream copy.
+// @ts-nocheck — vendored from upstream composer core; do not type-check the upstream copy.
 // See README.md in this directory for the sync rules.
 'use strict';
 
@@ -92,8 +92,21 @@ window.SidecarCore = (function () {
     cloud: '<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"></path>',
     // Feather's download-cloud, for reading drafts back from relays (the pair of upload-cloud).
     'download-cloud': '<polyline points="8 17 12 21 16 17"></polyline><line x1="12" y1="12" x2="12" y2="21"></line><path d="M20.88 18.09A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.29"></path>',
+    // Feather's upload: one staged picture sent up now, from its row in the attachments list.
+    upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line>',
+    // Feather's type, crop, and rotate-cw: for adding meme text, cropping, and rotating a staged photo.
+    type: '<polyline points="4 7 4 4 20 4 20 7"></polyline><line x1="9" y1="20" x2="15" y2="20"></line><line x1="12" y1="4" x2="12" y2="20"></line>',
+    crop: '<path d="M6.13 1 6 16a2 2 0 0 0 2 2h15"></path><path d="M1 6.13 16 6a2 2 0 0 1 2 2v15"></path>',
+    'minimize-2': '<polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><line x1="14" y1="10" x2="21" y2="3"></line><line x1="3" y1="21" x2="10" y2="14"></line>',
+    'zoom-in': '<circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="11" y1="8" x2="11" y2="14"></line><line x1="8" y1="11" x2="14" y2="11"></line>',
+    'zoom-out': '<circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line><line x1="8" y1="11" x2="14" y2="11"></line>',
     'upload-cloud': '<polyline points="16 16 12 12 8 16"></polyline><line x1="12" y1="12" x2="12" y2="21"></line><path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"></path>',
     'rotate-ccw': '<polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>',
+    'rotate-cw': '<polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>',
+    // Feather's text alignment icons for Memeify caption justification.
+    'align-left': '<line x1="17" y1="10" x2="3" y2="10"></line><line x1="21" y1="6" x2="3" y2="6"></line><line x1="21" y1="14" x2="3" y2="14"></line><line x1="17" y1="18" x2="3" y2="18"></line>',
+    'align-center': '<line x1="18" y1="10" x2="6" y2="10"></line><line x1="21" y1="6" x2="3" y2="6"></line><line x1="21" y1="14" x2="3" y2="14"></line><line x1="18" y1="18" x2="6" y2="18"></line>',
+    'align-right': '<line x1="21" y1="10" x2="7" y2="10"></line><line x1="21" y1="6" x2="3" y2="6"></line><line x1="21" y1="14" x2="3" y2="14"></line><line x1="21" y1="18" x2="7" y2="18"></line>',
     eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle>',
     'eye-off': '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line>',
     // Mute: the speaker, and the speaker with a cross when it is muted. An eye says
@@ -135,6 +148,7 @@ window.SidecarCore = (function () {
     repeat: '<polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path>',
     heart: '<path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path>',
     zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>',
+    'zap-filled': '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>',
     wallet: '<path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"></path><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"></path><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"></path>',
     'help-circle': '<circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line>',
     // Proof of work. A pickaxe rather than the hash it computes: the hash is the subject
@@ -173,12 +187,15 @@ window.SidecarCore = (function () {
     'check-square': '<polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>',
     'bar-chart': '<line x1="12" y1="20" x2="12" y2="10"></line><line x1="18" y1="20" x2="18" y2="4"></line><line x1="6" y1="20" x2="6" y2="16"></line>',
     globe: '<circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>',
-    // The Yours sheet's four tabs — bookmark, highlighter, bubble, heart — are named from
+    // The library's tabs — bookmark, eyeglasses, highlighter, bubble, heart — are named from
     // this map. Bookmark, message-circle and heart already lived here (the note actions,
     // the page-comment button and the reactions carry them), so a tab wears the same mark
     // as the thing it lists; the highlighter is highlight.svg from Tabler Icons (MIT —
     // attribution in NOTICE), chosen over a filled glyph so it matches this map's stroke
     // vocabulary, and it is what Recent activity draws for a highlight too.
+    // Eyeglasses, for the library's Reads: eyeglass-2 from Tabler Icons (MIT, attribution in
+    // NOTICE), for the same reason as the highlighter. Feather has no pair.
+    eyeglass: '<path d="M8 4h-2l-3 10v2.5"></path><path d="M16 4h2l3 10v2.5"></path><path d="M10 16l4 0"></path><path d="M14 16.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0"></path><path d="M3 16.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0"></path>',
     highlighter: '<path d="M3 19h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"></path><path d="M12.5 5.5l4 4"></path><path d="M4.5 13.5l4 4"></path><path d="M21 15v4h-8l4 -4l4 0"></path>',
   };
 
@@ -189,7 +206,7 @@ window.SidecarCore = (function () {
   // A solid glyph needs its own path, and then it must render with fill and no stroke —
   // which is what this set is for. The zap already lives outside ICONS for the same
   // reason (boltIcon).
-  const FILLED_ICONS = new Set(['message-filled']);
+  const FILLED_ICONS = new Set(['message-filled', 'zap-filled']);
 
   function icon(name) {
     const solid = FILLED_ICONS.has(name);
@@ -220,7 +237,15 @@ window.SidecarCore = (function () {
 
   function h(tag, props, children) {
     const el = document.createElement(tag);
-    if (props) Object.assign(el, props);
+    if (props) {
+      // aria-* and data-* are attributes, not properties: assigned as properties they were
+      // stored on the object and never reached the page, so a label or a state written
+      // here was silently dropped. They are set as attributes; everything else is assigned.
+      for (const [k, v] of Object.entries(props)) {
+        if (/^(aria|data)-/.test(k)) { if (v != null && v !== false) el.setAttribute(k, String(v)); }
+        else el[k] = v;
+      }
+    }
     // A child that is not there (null, undefined, false) adds nothing; append() would write the word.
     (children || []).forEach((c) => { if (c != null && c !== false) el.append(c); });
     return el;
@@ -477,6 +502,177 @@ window.SidecarCore = (function () {
       // panel's scope for free.
       renderNoteText, renderLinkCard, resolveMentions, embedRef, tryBlossomFirst,
       paintCountdownNum, buildQuoteBlock, checkPastedQuote,
+      createAccountPicker, ownerSignMsg,
+      // Pictures staged in this browser until the post goes out (see stageMedia).
+      prepareMedia, uploadPrepared, stageMedia, finalizeMedia, uploadStagedNow,
+    };
+  }
+
+  // Build a SIDECAR_OWNER_SIGN message for `forPubkey`. Uses `asPubkey` when signing as an
+  // explicitly picked account other than the active one, and `expectedPubkey` otherwise so
+  // stale-window fail-closed protection stays intact on the default active-account path.
+  function ownerSignMsg(event, forPubkey) {
+    const active = deps && typeof deps.activePubkey === 'function' ? deps.activePubkey() : null;
+    const pk = forPubkey || active;
+    if (forPubkey && active && forPubkey !== active) {
+      return { type: 'SIDECAR_OWNER_SIGN', event, expectedPubkey: pk, asPubkey: pk };
+    }
+    return { type: 'SIDECAR_OWNER_SIGN', event, expectedPubkey: pk };
+  }
+
+  // Composer "Posting as" / "Commenting as" account selector — shares the signing card's
+  // capsule and dropdown menu format (.active-account.approval-capsule + .approval-switch-menu)
+  // so every theme styles it identically and any keystore account can be chosen for a post.
+  function createAccountPicker({ eyebrow, accounts, pubkey, onChange, toggleLabel } = {}) {
+    const getList = () => {
+      const raw = typeof accounts === 'function' ? accounts() : accounts;
+      return Array.isArray(raw) ? raw : [];
+    };
+    const npubOf = (a) => {
+      if (!a) return '';
+      if (a.npub) return a.npub;
+      if (a.pubkey && deps && deps.NT && deps.NT.nip19) {
+        try { return deps.NT.nip19.npubEncode(a.pubkey); } catch (_) {}
+      }
+      return '';
+    };
+    const shortOf = (a) => {
+      const np = npubOf(a);
+      if (!np) return '';
+      return deps && deps.shortNpub ? deps.shortNpub(np) : np.slice(0, 12) + '\u2026' + np.slice(-6);
+    };
+    const labelOf = (a) => (a && a.name) || shortOf(a) || '\u2014';
+
+    let chosenPubkey = pubkey || null;
+    let disabled = false;
+    let open = false;
+
+    const wrap = h('div', { className: 'compose-account' });
+    const eyebrowEl = eyebrow ? h('div', { className: 'approval-as', textContent: eyebrow }) : null;
+    const capsule = h('div', { className: 'active-account approval-capsule' });
+    const menu = h('div', { className: 'approval-switch-menu hidden' });
+    const toggle = h('button', {
+      type: 'button',
+      className: 'approval-switch-toggle hidden',
+      textContent: toggleLabel || t('Use a different account'),
+    });
+    toggle.setAttribute('aria-expanded', 'false');
+    if (eyebrowEl) wrap.append(eyebrowEl);
+    wrap.append(capsule, menu);
+
+    function closeMenu(refocus) {
+      if (!open) return;
+      open = false;
+      hide(menu);
+      capsule.classList.remove('open');
+      toggle.setAttribute('aria-expanded', 'false');
+      if (refocus && toggle.isConnected) toggle.focus();
+    }
+
+    function onDocClick(e) {
+      if (!wrap.isConnected) { document.removeEventListener('click', onDocClick, true); return; }
+      if (open && !wrap.contains(e.target)) closeMenu(false);
+    }
+    function onDocKey(e) {
+      if (!wrap.isConnected) { document.removeEventListener('keydown', onDocKey, true); return; }
+      if (open && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeMenu(true);
+      }
+    }
+    document.addEventListener('click', onDocClick, true);
+    document.addEventListener('keydown', onDocKey, true);
+
+    function buildMenu(list, chosen) {
+      menu.innerHTML = '';
+      list.forEach((a) => {
+        const isChosen = !!(chosen && a.pubkey === chosen.pubkey);
+        const row = h('button', { type: 'button', className: 'acct-row' + (isChosen ? ' active' : '') });
+        const av = document.createElement('span');
+        av.className = 'acct-row-av';
+        if (deps && deps.applyAvatar) deps.applyAvatar(av, a);
+        const info = h('div', { className: 'acct-row-info' }, [
+          h('div', { className: 'acct-row-name', textContent: labelOf(a) }),
+          h('div', { className: 'acct-row-npub', textContent: shortOf(a) }),
+        ]);
+        row.append(av, info);
+        if (isChosen) {
+          const c = icon('check');
+          c.classList.add('acct-row-check');
+          row.append(c);
+        }
+        row.addEventListener('click', () => {
+          const changed = a.pubkey !== chosenPubkey;
+          chosenPubkey = a.pubkey;
+          closeMenu(false);
+          paint();
+          if (changed && onChange) onChange(a.pubkey, a);
+        });
+        menu.append(row);
+      });
+    }
+
+    toggle.addEventListener('click', () => {
+      if (disabled) return;
+      const list = getList();
+      if (list.length <= 1) return;
+      if (open) {
+        closeMenu(false);
+      } else {
+        const chosen = list.find((a) => a.pubkey === chosenPubkey) || list[0];
+        buildMenu(list, chosen);
+        open = true;
+        show(menu);
+        capsule.classList.add('open');
+        toggle.setAttribute('aria-expanded', 'true');
+      }
+    });
+
+    function paint() {
+      const list = getList();
+      const chosen = list.find((a) => a.pubkey === chosenPubkey) || list[0] || null;
+      if (chosen && (!chosenPubkey || !list.some((a) => a.pubkey === chosenPubkey))) chosenPubkey = chosen.pubkey;
+      const canSwitch = list.length > 1;
+      capsule.innerHTML = '';
+      const av = document.createElement('div');
+      av.className = 'aa-avatar';
+      if (deps && deps.applyAvatar) deps.applyAvatar(av, chosen || {});
+      const info = h('div', { className: 'aa-info' }, [
+        h('div', { className: 'aa-label', textContent: labelOf(chosen) }),
+        h('div', { className: 'aa-npub', textContent: shortOf(chosen) }),
+      ]);
+      capsule.append(av, info);
+      capsule.classList.toggle('switchable', canSwitch);
+      capsule.classList.toggle('disabled', canSwitch && disabled);
+      capsule.classList.toggle('open', open && canSwitch && !disabled);
+      if (canSwitch) {
+        show(toggle);
+        toggle.disabled = disabled;
+        capsule.append(toggle);
+      } else {
+        hide(toggle);
+        closeMenu(false);
+      }
+    }
+
+    paint();
+
+    return {
+      el: wrap,
+      getPubkey: () => chosenPubkey,
+      setPubkey: (pk) => {
+        chosenPubkey = pk || null;
+        closeMenu(false);
+        paint();
+      },
+      refresh: () => paint(),
+      setDisabled: (val) => {
+        disabled = !!val;
+        if (disabled) closeMenu(false);
+        paint();
+      },
+      closeMenu: () => closeMenu(false),
     };
   }
 
@@ -491,14 +687,30 @@ window.SidecarCore = (function () {
   // The anchor is that missing position. It is never saved: serializeEditor drops it.
   const PILL_ANCHOR = '\u200B';
   const isPill = (n) => !!(n && n.nodeType === 1 && n.dataset && n.dataset.bech32);
+  const isBlockNode = (n) => !!(n && n.nodeType === 1 && (n.nodeName === 'DIV' || n.nodeName === 'P'));
   const isAnchor = (n) => !!(n && n.nodeType === Node.TEXT_NODE && n.textContent && !n.textContent.replace(/\u200B/g, ''));
+  const isIgnorableInline = (n) => {
+    if (!n) return false;
+    if (n.nodeType === Node.TEXT_NODE) return !n.textContent.replace(/\u200B/g, '');
+    if (n.nodeType !== 1 || isPill(n) || isBlockNode(n) || n.nodeName === 'BR') return false;
+    for (let c = n.firstChild; c; c = c.nextSibling) {
+      if (!isIgnorableInline(c)) return false;
+    }
+    return true;
+  };
   function anchorPills(el) {
     el.querySelectorAll('[data-bech32]').forEach((pill) => {
       let prev = pill.previousSibling;
       // An empty text node is not something a caret can stand on either.
       while (prev && prev.nodeType === Node.TEXT_NODE && !prev.textContent) { const p = prev.previousSibling; prev.remove(); prev = p; }
-      if (prev && prev.nodeName !== 'BR' && !isPill(prev)) return;
       if (isAnchor(prev)) return;
+      if (prev && isIgnorableInline(prev) && prev.textContent.includes(PILL_ANCHOR)) return;
+      const needsAnchor = !prev
+        || prev.nodeName === 'BR'
+        || isPill(prev)
+        || isBlockNode(prev)
+        || (prev.nodeType === Node.TEXT_NODE && prev.textContent.endsWith('\n'));
+      if (!needsAnchor) return;
       pill.before(document.createTextNode(PILL_ANCHOR));
     });
   }
@@ -516,7 +728,7 @@ window.SidecarCore = (function () {
       if (node.textContent.slice(off).replace(/\u200B/g, '')) return null;
       next = node.nextSibling;
     } else next = node.childNodes[off] || null;
-    while (isAnchor(next)) next = next.nextSibling;
+    while (isIgnorableInline(next)) next = next.nextSibling;
     return isPill(next) ? next : null;
   }
   function pillBehind(node, off) {
@@ -525,7 +737,7 @@ window.SidecarCore = (function () {
       if (node.textContent.slice(0, off).replace(/\u200B/g, '')) return null;
       prev = node.previousSibling;
     } else prev = off > 0 ? node.childNodes[off - 1] : null;
-    while (isAnchor(prev)) prev = prev.previousSibling;
+    while (isIgnorableInline(prev)) prev = prev.previousSibling;
     return isPill(prev) ? prev : null;
   }
   function serializeEditor(el) {
@@ -541,7 +753,8 @@ window.SidecarCore = (function () {
     // last line of a note, with a <br> that only holds the line open: Enter in an empty
     // editor leaves two of them (or two blocks), which is one line break, not two. Read as
     // breaks, a lone Enter came out as "\n\n" and a note ending on a new line gained one.
-    // Each block is a line of its own, an empty one too.
+    // Each non-empty block is a line of its own; a completely empty block (no text, pill or
+    // <br>) has zero height on screen and is not a line.
     let started = false;   // anything at all has been read
     let lineStart = true;  // a break was just written, so a block needs no other
     // WHAT FOLLOWS A BLOCK STARTS A LINE OF ITS OWN, even when it is not in a block itself.
@@ -550,15 +763,27 @@ window.SidecarCore = (function () {
     // line; read as more of the block before it, the blank line above it was lost.
     let afterBlock = false;
     const endBlock = () => { if (afterBlock) { out += '\n'; afterBlock = false; afterPill = false; lineStart = true; } };
+    const isBlockEl = (n) => !!(n && n.nodeType === 1 && (n.nodeName === 'DIV' || n.nodeName === 'P'));
+    const hasContent = (n) => {
+      if (n.nodeType === Node.TEXT_NODE) return !!n.textContent.replace(/\u200B/g, '');
+      if (n.nodeType !== 1) return false;
+      if (n.nodeName === 'BR' || (n.dataset && n.dataset.bech32)) return true;
+      for (let c = n.firstChild; c; c = c.nextSibling) if (hasContent(c)) return true;
+      return false;
+    };
     const holdsLineOpen = (br) => {
-      let next = br.nextSibling;
-      while (next && next.nodeType === Node.TEXT_NODE && !next.textContent.replace(/\u200B/g, '')) next = next.nextSibling;
-      return !next;
+      for (let cur = br; cur && cur !== el; cur = cur.parentNode) {
+        let next = cur.nextSibling;
+        while (next && !hasContent(next)) next = next.nextSibling;
+        if (next) return false;
+        if (isBlockEl(cur.parentNode)) return true;
+      }
+      return true;
     };
     const walk = (node) => {
       if (node.nodeType === Node.TEXT_NODE) {
         const s = node.textContent.replace(/\u200B/g, '').replace(/\u00a0/g, ' ');
-        if (s) { endBlock(); started = true; lineStart = false; }
+        if (s) { endBlock(); started = true; lineStart = s.endsWith('\n'); }
         put(s);
       } else if (node.nodeName === 'BR') {
         endBlock();
@@ -570,7 +795,8 @@ window.SidecarCore = (function () {
         put(node.dataset.bech32);
         afterPill = true;
       } else {
-        const isBlock = node.nodeName === 'DIV' || node.nodeName === 'P';
+        const isBlock = isBlockEl(node);
+        if (isBlock && !hasContent(node)) return;
         if (isBlock) afterBlock = false;
         // A block inside a block that has just started a line is on that line, not another.
         if (isBlock && started && !lineStart) { out += '\n'; afterPill = false; lineStart = true; }
@@ -779,6 +1005,30 @@ window.SidecarCore = (function () {
   // TEXT WITH nostr: MENTIONS IN IT, PASTED, COMES IN AS PILLS. Through insertHTML, so the
   // paste is one step on the undo stack; text with no mention goes through insertText as it
   // always did.
+  // A TEXT FILE DROPPED ON AN EDITOR IS ITS WORDS. A .txt or .md file (or one the system calls
+  // plain text or markdown) is read and put where it was dropped, as a paste would be: notes,
+  // replies and comments take it as text, articles and recipes as markdown. Read as UTF-8, and
+  // refused when it is not, or over 1 MB, which is already far past what a relay keeps in one
+  // event. Anything else dropped with it goes where it went before (pictures to the uploads).
+  const TEXT_FILE_MAX = 1024 * 1024;
+  const isTextFile = (f) => !!f && (/\.(txt|md|markdown)$/i.test(f.name || '') || /^text\/(plain|markdown|x-markdown)$/i.test(f.type || ''));
+  async function readTextFiles(files) {
+    const texts = [];
+    const rest = [];
+    const refused = [];
+    for (const f of files || []) {
+      if (!isTextFile(f)) { rest.push(f); continue; }
+      if (f.size > TEXT_FILE_MAX) { refused.push(f); continue; }
+      try {
+        const text = new TextDecoder('utf-8', { fatal: true }).decode(await f.arrayBuffer());
+        texts.push(text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').replace(/\n+$/, ''));
+      } catch (_) { refused.push(f); }
+    }
+    return { text: texts.filter(Boolean).join('\n\n'), rest, refused };
+  }
+  // One line naming the file that could not be read, for the editor's owner to show.
+  const textFileRefusal = (f) => t('Couldn’t load {{name}}: only plain text under 1 MB.', { name: (f && f.name) || '' });
+
   function insertPasted(editor, text) {
     // A Windows clipboard ends lines with \r\n and an old Mac one with \r; left in, the \r
     // is published as part of the note. Chrome cleaned it on the way in and Firefox did not.
@@ -916,15 +1166,68 @@ window.SidecarCore = (function () {
 
   // Cut a URL line back out of the editor — the reverse of appending it. Text-node
   // surgery rather than a rebuild, so the caret and every other word stay where the
-  // user left them.
+  // user left them. When the URL stood alone on its line, drop the empty block or line
+  // break it sat on too: a leftover <div></div> has zero height in the editor yet
+  // serialized as a blank line in Preview, and a leftover <br> left an extra blank line.
   function removeUrlFromEditor(editor, url) {
+    const isBlock = (n) => !!(n && n.nodeType === 1 && (n.nodeName === 'DIV' || n.nodeName === 'P'));
+    const hasRealContent = (n) => {
+      if (n.nodeType === Node.TEXT_NODE) return !!n.textContent.replace(/\u200B/g, '').trim();
+      if (n.nodeType !== 1) return false;
+      if (n.dataset && n.dataset.bech32) return true;
+      for (let c = n.firstChild; c; c = c.nextSibling) if (hasRealContent(c)) return true;
+      return false;
+    };
     const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
     let wn;
     while ((wn = walker.nextNode())) {
-      if (wn.textContent.includes(url)) {
-        wn.textContent = wn.textContent.replace('\n' + url, '').replace(url, '');
+      if (!wn.textContent.includes(url)) continue;
+      let next = wn.textContent;
+      let tookBreak = false;
+      if (next.includes('\n' + url)) { next = next.replace('\n' + url, ''); tookBreak = true; }
+      else if (next.includes(url + '\n')) { next = next.replace(url + '\n', ''); tookBreak = true; }
+      else next = next.replace(url, '');
+      wn.textContent = next;
+      if (tookBreak || next.replace(/\u200B/g, '').trim()) return true;
+
+      let block = wn.parentNode;
+      while (block && block !== editor && !isBlock(block)) block = block.parentNode;
+      if (!block) return true;
+      let slot = wn;
+      while (slot.parentNode && slot.parentNode !== block) slot = slot.parentNode;
+
+      const lineEmpty = (from, step) => {
+        for (let s = from[step]; s && s.nodeName !== 'BR'; s = s[step]) {
+          if (hasRealContent(s)) return false;
+        }
+        return true;
+      };
+      if (!lineEmpty(slot, 'previousSibling') || !lineEmpty(slot, 'nextSibling') || (slot !== wn && hasRealContent(slot))) {
+        if (!wn.textContent) {
+          let p = wn.parentNode;
+          wn.remove();
+          while (p && p !== block && !p.childNodes.length) { const up = p.parentNode; p.remove(); p = up; }
+        }
         return true;
       }
+
+      let prevBr = slot.previousSibling;
+      while (prevBr && prevBr.nodeName !== 'BR') prevBr = prevBr.previousSibling;
+      let nextBr = slot.nextSibling;
+      while (nextBr && nextBr.nodeName !== 'BR') nextBr = nextBr.nextSibling;
+      for (let s = slot.previousSibling; s && s !== prevBr; ) { const p = s.previousSibling; s.remove(); s = p; }
+      for (let s = slot.nextSibling; s && s !== nextBr; ) { const n = s.nextSibling; s.remove(); s = n; }
+      slot.remove();
+
+      if (prevBr) { if (block === editor || prevBr.previousSibling || prevBr.nextSibling) prevBr.remove(); }
+      else if (nextBr) nextBr.remove();
+
+      while (block && block !== editor && !block.querySelector('[data-bech32], br') && !block.textContent.replace(/\u200B/g, '')) {
+        const up = block.parentNode;
+        block.remove();
+        block = up;
+      }
+      return true;
     }
     return false;
   }
@@ -944,12 +1247,28 @@ window.SidecarCore = (function () {
     const onAttachUrl = (opts && opts.onAttachUrl) || null;
     const editor = h('div', { className: 'compose-text compose-editor is-empty', contentEditable: 'true' }); // dir: see syncEmptyClass
     editor.dataset.placeholder = (opts && opts.placeholder) || '';
+    // A screen reader is told what this is: a text box, more than one line, named by its
+    // placeholder (which says what it is for: a note, a reply, a comment). The placeholder is
+    // drawn by CSS, so it is read from here too, and kept in step when a caller changes it.
+    editor.setAttribute('role', 'textbox');
+    editor.setAttribute('aria-multiline', 'true');
+    const nameEditor = () => {
+      const ph = editor.dataset.placeholder || '';
+      const name = (opts && opts.label) || ph;
+      if (name) editor.setAttribute('aria-label', name); else editor.removeAttribute('aria-label');
+      if (ph) editor.setAttribute('aria-placeholder', ph); else editor.removeAttribute('aria-placeholder');
+    };
+    nameEditor();
+    if (typeof MutationObserver === 'function') new MutationObserver(nameEditor).observe(editor, { attributes: true, attributeFilter: ['data-placeholder'] });
     const wrap = h('div', { className: 'compose-editor-wrap' });
     wrap.append(editor);
 
     let acDropdown = null, acResults = [], acIndex = 0;
     let acSeq = 0, acSuggestTimer = null; // guard stale async + debounce global search
     let reAskDismissed = false; // "Just my follows" answered on the ask that returns when nothing matches
+    // The link offers under the editor (tracking tags, http), checked again on every change.
+    // A no-op until they are built further down, since the editor reports changes as it is set up.
+    let linkOffersChanged = () => {};
 
     function syncEmptyClass() {
       // EMPTY MEANS NOTHING AT ALL. A space or a line break is something the writer put
@@ -974,6 +1293,7 @@ window.SidecarCore = (function () {
       const text = serializeEditor(editor);
       syncEmptyClass();
       onChange(text);
+      linkOffersChanged();
     }
 
     function getCaretContext() {
@@ -1019,9 +1339,9 @@ window.SidecarCore = (function () {
       // emoji's surrogate half (e.g. 🤝) as a non-space char and inserted an
       // extra space.
       const beforeAt = node.textContent.slice(0, Math.max(0, offset - (query.length + 1)));
-      const trimmed = beforeAt.replace(/\s+$/, '');
+      const trimmed = beforeAt.replace(/[ \t\u00a0]+$/, '');
       const atStart = trimmed.length;
-      const needsLeadingSpace = trimmed.length > 0;
+      const needsLeadingSpace = trimmed.length > 0 && !trimmed.endsWith('\n');
       range.setStart(node, atStart);
       range.setEnd(node, offset);
       range.deleteContents();
@@ -1117,7 +1437,8 @@ window.SidecarCore = (function () {
       const q = ctx.query.toLowerCase();
       const willSearchGlobal = ctx.query.length >= 2 && deps.naAvailable();
 
-      const matchFollows = (list) => [...new Map([...(opts?.candidates?.() || []),...list].map(c=>[c.pubkey,c])).values()].filter((c) => c.name && c.name.toLowerCase().includes(q));
+      const ownList = ownAccountCandidates(deps.ownAccounts ? deps.ownAccounts() : [], deps.cachedProfile);
+      const matchFollows = (list) => mergeCandidates(opts?.candidates?.() || [], ownList, list).filter((c) => c.name && personMatches(c, q));
       let followMatches = matchFollows([]);
       let globals = [];
       let globalPending = false;
@@ -1129,11 +1450,20 @@ window.SidecarCore = (function () {
       let followsReady = false;
       const paint = () => {
         if (seq !== acSeq) return;
-        const seen = new Set(followMatches.map((c) => c.pubkey));
-        const merged = followMatches.slice();
-        for (const g of globals) { if (!seen.has(g.pubkey)) { seen.add(g.pubkey); merged.push(g); } }
+        const ownSet = new Set(ownList.map((c) => c.pubkey));
+        const localByPk = new Map(followMatches.map((c) => [c.pubkey, c]));
+        const tierOf = (c) => (ownSet.has(c.pubkey) ? 2 : localByPk.has(c.pubkey) ? 1 : 0);
+        const localTop = rankPersonCandidates(followMatches, q, tierOf).slice(0, 8);
+        const seen = new Set(localTop.map((c) => c.pubkey));
+        const merged = localTop.slice();
+        for (const g of globals) {
+          if (!seen.has(g.pubkey)) {
+            seen.add(g.pubkey);
+            merged.push(localByPk.get(g.pubkey) || g);
+          }
+        }
         const ask = askEl || (reAsk && followsReady && !merged.length && !reAskDismissed ? reAsk : null);
-        renderAcResults(merged.slice(0, 8), ctx, globalPending, ask);
+        renderAcResults(rankPersonCandidates(merged, q, tierOf), ctx, globalPending, ask);
       };
 
       // Follows: use the cache synchronously if present; otherwise load in the
@@ -1195,48 +1525,262 @@ window.SidecarCore = (function () {
 
     // JOINING A LINE THAT STARTS WITH A PILL. Backspace with the caret at the start of such a
     // line (on its anchor) and Delete at the end of the line above both take the line break
-    // and nothing else, as they would before a word. Left to the browser, the first deleted
-    // only the anchor (nothing visible happened) and the second deleted the pill too.
+    // and nothing else, as they would before a word. Left to the browser, Backspace deleted
+    // only the anchor (nothing visible happened), and Delete took the pill too whenever the
+    // break was a <br>, a literal \n (Shift+Enter / paste), or a mixed block boundary (bare
+    // text beside a <div>).
+    function firstRealNodeIn(container) {
+      for (let c = container && container.firstChild; c; c = c.nextSibling) {
+        if (isIgnorableInline(c)) continue;
+        if (c.nodeType === 1 && !isPill(c) && !isBlockNode(c) && c.nodeName !== 'BR') {
+          const inner = firstRealNodeIn(c);
+          if (inner) return inner;
+          continue;
+        }
+        return c;
+      }
+      return null;
+    }
+    function pillAfterTextPos(textNode, idx) {
+      if (textNode.textContent.slice(idx).replace(/\u200B/g, '')) return null;
+      let cur = textNode.nextSibling;
+      while (isIgnorableInline(cur)) cur = cur.nextSibling;
+      return isPill(cur) ? cur : null;
+    }
+    function ensurePlainAnchorBefore(pill) {
+      if (!isAnchor(pill.previousSibling)) {
+        pill.before(document.createTextNode(PILL_ANCHOR));
+      }
+      return pill.previousSibling;
+    }
+    // Both Chrome and Firefox merge two sibling <div> blocks cleanly when the second starts
+    // with a plain ZWSP text anchor before the pill, whereas mixing bare top-level text with a
+    // <div> or leaving an unanchored/span-wrapped pill causes native Delete/Backspace to eat
+    // the pill. Normalizing bare lines into <div>s and ensuring a plain anchor preserves the
+    // visible layout, caret position, and native undo stack.
+    function normalizeBlockJoinBeforePill(sel, caretNode, caretOff, pill, placeAtAnchorStart) {
+      const anchor = ensurePlainAnchorBefore(pill);
+      let nextNode = caretNode;
+      let nextOff = caretOff;
+      // Drop any stale anchor-only inline wrapper (e.g. Chrome's style-bearing merge span)
+      // sitting between the block start and the plain anchor, unless it holds the caret.
+      const prevA = anchor.previousSibling;
+      if (prevA && prevA.nodeType === 1 && isIgnorableInline(prevA) && !prevA.contains(caretNode)) {
+        prevA.remove();
+      }
+      // If the line above is bare in the editor root (not wrapped in a block), wrap that line
+      // in a <div> so both sides of the join are blocks.
+      if (!placeAtAnchorStart) {
+        let top1 = caretNode === editor
+          ? (caretOff > 0 ? editor.childNodes[caretOff - 1] : null)
+          : caretNode;
+        while (top1 && top1.parentNode !== editor) top1 = top1.parentNode;
+        if (top1 && !isBlockNode(top1) && top1.nodeName !== 'BR') {
+          let start = top1;
+          while (start.previousSibling && !isBlockNode(start.previousSibling) && start.previousSibling.nodeName !== 'BR') start = start.previousSibling;
+          let end = top1;
+          while (end.nextSibling && !isBlockNode(end.nextSibling) && end.nextSibling.nodeName !== 'BR') end = end.nextSibling;
+          const d = document.createElement('div');
+          start.before(d);
+          let cur = start;
+          while (cur) { const nxt = cur === end ? null : cur.nextSibling; d.append(cur); cur = nxt; }
+          if (caretNode === editor) { nextNode = d; nextOff = d.childNodes.length; }
+        }
+      } else {
+        // Backspace from the pill line: wrap a bare preceding line into a <div> if needed.
+        const pillTop = isBlockNode(pill.parentNode) ? pill.parentNode : anchor;
+        let prev = pillTop.previousSibling;
+        while (isIgnorableInline(prev)) prev = prev.previousSibling;
+        if (prev && !isBlockNode(prev) && prev.nodeName !== 'BR') {
+          let start = prev;
+          while (start.previousSibling && !isBlockNode(start.previousSibling) && start.previousSibling.nodeName !== 'BR') start = start.previousSibling;
+          const d = document.createElement('div');
+          start.before(d);
+          let cur = start;
+          while (cur) { const nxt = cur === prev ? null : cur.nextSibling; d.append(cur); cur = nxt; }
+        }
+      }
+      // If the pill's line is bare in the editor root (after a <div>), wrap that line in a <div>.
+      if (pill.parentNode === editor) {
+        let end = pill;
+        while (end.nextSibling && !isBlockNode(end.nextSibling) && end.nextSibling.nodeName !== 'BR') end = end.nextSibling;
+        const d = document.createElement('div');
+        anchor.before(d);
+        let cur = anchor;
+        while (cur) { const nxt = cur === end ? null : cur.nextSibling; d.append(cur); cur = nxt; }
+        if (d.nextSibling && d.nextSibling.nodeName === 'BR') d.nextSibling.remove();
+      }
+      const r = document.createRange();
+      if (placeAtAnchorStart) r.setStart(anchor, 0);
+      else r.setStart(nextNode, nextOff);
+      r.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(r);
+    }
+
     editor.addEventListener('keydown', (e) => {
-      if ((e.key !== 'Backspace' && e.key !== 'Delete') || e.isComposing || acDropdown) return;
+      const isCtrlD = e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key === 'd';
+      const isForward = e.key === 'Delete' || isCtrlD;
+      const isBackward = e.key === 'Backspace';
+      if ((!isForward && !isBackward) || e.isComposing || acDropdown) return;
       // Cmd+Backspace (to the start of the line) and its kin are the browser's to do whole.
-      if (e.metaKey || e.ctrlKey) return;
+      if (!isCtrlD && (e.metaKey || e.ctrlKey)) return;
       const sel = window.getSelection();
       if (!sel.rangeCount || !sel.isCollapsed) return;
       const r = sel.getRangeAt(0);
       const node = r.startContainer; const off = r.startOffset;
       if (!editor.contains(node)) return;
-      let br = null;
-      if (e.key === 'Backspace') {
-        // On the anchor, with only the anchor before the caret; or just in front of it.
-        let anchor = null;
-        if (isAnchor(node) && !node.textContent.slice(0, off).replace(/\u200B/g, '')) anchor = node;
-        else if (node.nodeType === 1 && isAnchor(node.childNodes[off])) anchor = node.childNodes[off];
-        else if (node.nodeType === 1 && isPill(node.childNodes[off]) && node.childNodes[off - 1] && node.childNodes[off - 1].nodeName === 'BR') br = node.childNodes[off - 1];
-        if (anchor && anchor.previousSibling && anchor.previousSibling.nodeName === 'BR') br = anchor.previousSibling;
-      } else {
-        // At the end of the line above: the next thing after the caret is the break, and the
-        // line it ends starts with a pill (or its anchor).
-        let next = null;
-        if (node.nodeType === Node.TEXT_NODE) next = off >= node.textContent.length ? node.nextSibling : null;
-        else next = node.childNodes[off] || null;
-        if (next && next.nodeName === 'BR' && (isPill(next.nextSibling) || (isAnchor(next.nextSibling) && isPill(next.nextSibling.nextSibling)))) br = next;
-      }
-      if (!br) {
-        // THE ANCHOR IS NOT A CHARACTER ANYONE CAN SEE, so a key acts as if it were not
-        // there: Delete with only anchors between the caret and a pill takes the pill, and so
-        // does Backspace with only anchors between a pill and the caret. Left to the browser,
-        // a click just left of a pill that starts a line put the caret before its anchor, and
-        // Delete took the anchor and nothing visible happened.
-        const pill = e.key === 'Delete' ? pillAhead(node, off) : pillBehind(node, off);
+
+      if (isBackward) {
+        // Check if the caret sits at the start of a pill line (only invisible anchors before
+        // the caret on its line, and a pill immediately ahead).
+        const ahead = pillAhead(node, off);
+        if (ahead) {
+          let cur = node.nodeType === Node.TEXT_NODE
+            ? (node.textContent.slice(0, off).replace(/\u200B/g, '') ? null : node.previousSibling)
+            : (off > 0 ? node.childNodes[off - 1] : null);
+          const hasTextBefore = node.nodeType === Node.TEXT_NODE && !!node.textContent.slice(0, off).replace(/\u200B/g, '');
+          if (!hasTextBefore) {
+            let parent = node.nodeType === Node.TEXT_NODE ? node.parentNode : node;
+            let exitedBlock = null;
+            while (true) {
+              while (cur && isIgnorableInline(cur)) cur = cur.previousSibling;
+              if (cur) break;
+              if (!parent || parent === editor) break;
+              if (isBlockNode(parent)) exitedBlock = parent;
+              cur = parent.previousSibling;
+              parent = parent.parentNode;
+            }
+            if (cur) {
+              if (!exitedBlock && cur.nodeName === 'BR') {
+                e.preventDefault();
+                deleteNodes(sel, cur, cur);
+                return;
+              }
+              if (!exitedBlock && cur.nodeType === Node.TEXT_NODE) {
+                let idx = cur.textContent.length - 1;
+                while (idx >= 0 && cur.textContent[idx] === PILL_ANCHOR) idx--;
+                if (idx >= 0 && cur.textContent[idx] === '\n') {
+                  e.preventDefault();
+                  ensurePlainAnchorBefore(ahead);
+                  deleteRange(sel, cur, idx, cur, idx + 1);
+                  return;
+                }
+              }
+              if (exitedBlock || isBlockNode(cur)) {
+                normalizeBlockJoinBeforePill(sel, node, off, ahead, true);
+                return;
+              }
+            }
+          }
+        }
+        // THE ANCHOR IS NOT A CHARACTER ANYONE CAN SEE, so Backspace with only anchors
+        // between a pill and the caret takes the pill.
+        const pill = pillBehind(node, off);
         if (!pill) return;
         e.preventDefault();
         deleteNodes(sel, pill, pill);
         return;
       }
-      e.preventDefault();
-      // Only the break: the two lines meet, and the pill stays.
-      deleteNodes(sel, br, br);
+
+      // Forward Delete (or macOS Ctrl+D):
+      // 1) Inside a text node right before a literal '\n' that precedes a pill.
+      if (node.nodeType === Node.TEXT_NODE) {
+        let idx = off;
+        while (idx < node.textContent.length && node.textContent[idx] === PILL_ANCHOR) idx++;
+        if (idx < node.textContent.length) {
+          if (node.textContent[idx] === '\n') {
+            const pill = pillAfterTextPos(node, idx + 1);
+            if (pill) {
+              e.preventDefault();
+              ensurePlainAnchorBefore(pill);
+              deleteRange(sel, node, idx, node, idx + 1);
+            }
+          }
+          return;
+        }
+      }
+
+      // 2) Walk forward from the caret, skipping invisible anchors/empty spans and noting
+      //    whether we crossed out of a block.
+      let cur = node.nodeType === Node.TEXT_NODE ? node.nextSibling : (node.childNodes[off] || null);
+      let parent = node.nodeType === Node.TEXT_NODE ? node.parentNode : node;
+      let exitedBlock = null;
+      while (true) {
+        while (cur && isIgnorableInline(cur)) cur = cur.nextSibling;
+        if (cur) break;
+        if (!parent || parent === editor) break;
+        if (isBlockNode(parent)) exitedBlock = parent;
+        cur = parent.nextSibling;
+        parent = parent.parentNode;
+      }
+      if (!cur) return;
+
+      // 2a) Separate text node starting with '\n' right before a pill.
+      if (!exitedBlock && cur.nodeType === Node.TEXT_NODE) {
+        let idx = 0;
+        while (idx < cur.textContent.length && cur.textContent[idx] === PILL_ANCHOR) idx++;
+        if (idx < cur.textContent.length && cur.textContent[idx] === '\n') {
+          const pill = pillAfterTextPos(cur, idx + 1);
+          if (pill) {
+            e.preventDefault();
+            ensurePlainAnchorBefore(pill);
+            deleteRange(sel, cur, idx, cur, idx + 1);
+          }
+        }
+        return;
+      }
+
+      // 2b) <br> break ahead: either an inline break before a pill (or pill block), or a
+      //     line-holding <br> at the end of a block whose next line starts with a pill.
+      if (!exitedBlock && cur.nodeName === 'BR') {
+        let after = cur.nextSibling;
+        while (isIgnorableInline(after)) after = after.nextSibling;
+        if (isPill(after)) {
+          e.preventDefault();
+          ensurePlainAnchorBefore(after);
+          deleteNodes(sel, cur, cur);
+          return;
+        }
+        if (isBlockNode(after) && isPill(firstRealNodeIn(after))) {
+          const pill = firstRealNodeIn(after);
+          const d = document.createElement('div');
+          cur.before(d);
+          d.append(cur);
+          normalizeBlockJoinBeforePill(sel, d, 0, pill, false);
+          return;
+        }
+        if (!after) {
+          let p = cur.parentNode;
+          let nextLine = null;
+          while (p && p !== editor) {
+            let s = p.nextSibling;
+            while (isIgnorableInline(s)) s = s.nextSibling;
+            if (s) { nextLine = s; break; }
+            p = p.parentNode;
+          }
+          const pill = isPill(nextLine) ? nextLine : (isBlockNode(nextLine) ? firstRealNodeIn(nextLine) : null);
+          if (isPill(pill)) {
+            normalizeBlockJoinBeforePill(sel, node, off, pill, false);
+          }
+        }
+        return;
+      }
+
+      // 2c) Block boundary ahead (leaving a block or entering a block) before a pill.
+      if (exitedBlock || isBlockNode(cur)) {
+        const pill = isPill(cur) ? cur : (isBlockNode(cur) ? firstRealNodeIn(cur) : null);
+        if (isPill(pill)) {
+          normalizeBlockJoinBeforePill(sel, node, off, pill, false);
+        }
+        return;
+      }
+
+      // 2d) Same line, only invisible anchors between caret and pill: Delete takes the pill.
+      if (isPill(cur)) {
+        e.preventDefault();
+        deleteNodes(sel, cur, cur);
+      }
     });
 
     // A WORD TYPED AGAINST A PILL GETS ITS SPACE AS IT IS TYPED. The saved text always has
@@ -1277,6 +1821,14 @@ window.SidecarCore = (function () {
       const r = document.createRange();
       r.setStartBefore(first);
       r.setEndAfter(last);
+      sel.removeAllRanges();
+      sel.addRange(r);
+      document.execCommand('delete');
+    }
+    function deleteRange(sel, sn, so, en, eo) {
+      const r = document.createRange();
+      r.setStart(sn, so);
+      r.setEnd(en, eo);
       sel.removeAllRanges();
       sel.addRange(r);
       document.execCommand('delete');
@@ -1423,25 +1975,46 @@ window.SidecarCore = (function () {
     let draggingInside = false;
     editor.addEventListener('dragstart', () => { draggingInside = true; });
     editor.addEventListener('dragend', () => { draggingInside = false; });
-    editor.addEventListener('drop', (e) => {
-      if (draggingInside) { draggingInside = false; return; }
-      e.preventDefault();
-      const dt = e.dataTransfer;
-      const files = filesIn(dt);
-      if (files.length) { if (onFiles) onFiles(files, { pasted: false }); return; }
-      const text = transferText(dt);
-      if (!text) return;
-      // Where it was dropped, as the browser would have put it.
+    // Where a drop landed, as the browser would have put it; off the text, at its end.
+    const dropPoint = (e) => {
       let at = null;
       if (document.caretPositionFromPoint) {
         const p = document.caretPositionFromPoint(e.clientX, e.clientY);
         if (p) { at = document.createRange(); at.setStart(p.offsetNode, p.offset); }
       } else if (document.caretRangeFromPoint) at = document.caretRangeFromPoint(e.clientX, e.clientY);
       if (at && editor.contains(at.startContainer)) at.collapse(true);
-      else { at = document.createRange(); at.selectNodeContents(editor); at.collapse(false); } // off the text: at its end
+      else { at = document.createRange(); at.selectNodeContents(editor); at.collapse(false); }
+      return at;
+    };
+    const placeCaret = (at) => {
       editor.focus();
       const sel = window.getSelection();
       sel.removeAllRanges(); sel.addRange(at);
+    };
+    const onNotice = (opts && opts.onNotice) || null;
+    editor.addEventListener('drop', (e) => {
+      if (draggingInside) { draggingInside = false; return; }
+      e.preventDefault();
+      const dt = e.dataTransfer;
+      const files = filesIn(dt);
+      if (files.length) {
+        if (!files.some(isTextFile)) { if (onFiles) onFiles(files, { pasted: false }); return; }
+        // Read first, then put at the point it was dropped on, which is taken now: the read is
+        // a moment, and the editor may change under it.
+        const at = dropPoint(e);
+        readTextFiles(files).then(({ text, rest, refused }) => {
+          if (text && editor.isConnected) {
+            placeCaret(editor.contains(at.startContainer) ? at : dropPoint(e));
+            insertPasted(editor, text);
+          }
+          if (rest.length && onFiles) onFiles(rest, { pasted: false });
+          if (refused.length && onNotice) onNotice(textFileRefusal(refused[0]));
+        });
+        return;
+      }
+      const text = transferText(dt);
+      if (!text) return;
+      placeCaret(dropPoint(e));
       takeText(text);
     });
 
@@ -1484,7 +2057,10 @@ window.SidecarCore = (function () {
     wrap.append(trackRow);
 
     let tracked = [];
-    function scanTracking() {
+    // allowShow false: only bring a row that is already up in line with the text. An edit
+    // that takes a link away, or changes it, used to leave the button up holding the old
+    // link, and a tap on it then did nothing.
+    function scanTracking(allowShow = true) {
       tracked = findTrackedUrls(serializeEditor(editor));
       if (!tracked.length) { hide(trackRow); return; }
       // The count only when there is more than one, because "Remove tracking tags from 1
@@ -1492,7 +2068,7 @@ window.SidecarCore = (function () {
       trackLabel.textContent = tracked.length === 1
         ? t('Remove tracking tags')
         : t('Remove tracking tags from {{count}} links', { count: I18N.fmtNum(tracked.length) });
-      show(trackRow);
+      if (allowShow) show(trackRow);
     }
     trackBtn.addEventListener('click', () => {
       let text = serializeEditor(editor);
@@ -1502,10 +2078,13 @@ window.SidecarCore = (function () {
       syncEmptyClass();
       emit(); // the draft and the Post button both read the text, not the DOM
       scanTracking();
-      // BACK WHERE YOU WERE WRITING. The rewrite replaces every node in the editor, and
-      // focus() on its own leaves the caret at the very top, so tapping this would cost
-      // a click to get back to the end of the sentence you were in the middle of. One
-      // button, one tap, nothing to put right afterwards.
+      caretToEnd();
+    });
+    // BACK WHERE YOU WERE WRITING. A rewrite can replace every node in the editor, and
+    // focus() on its own leaves the caret at the very top, so tapping an offer would cost
+    // a click to get back to the end of the sentence you were in the middle of. One
+    // button, one tap, nothing to put right afterwards.
+    function caretToEnd() {
       editor.focus();
       const sel = window.getSelection();
       if (sel) {
@@ -1515,11 +2094,44 @@ window.SidecarCore = (function () {
         sel.removeAllRanges();
         sel.addRange(end);
       }
+    }
+
+    // ---- the offer, for a link written http:// (createHttpOffer) ----
+    //
+    // Below the tracking row, and in step with it: either fix rewrites the text, and the
+    // emit that follows checks both rows again, so a link with a tracking tail and an http
+    // address can be fixed in either order, both ways, with no stale button left behind.
+    const httpOffer = createHttpOffer({
+      read: () => serializeEditor(editor),
+      fix: (urls) => {
+        secureLinksInEditor(editor, urls); // in place: the pills and every other word stay put
+        // A link split across nodes survives that; the whole text then, as the tracking fix does.
+        const text = serializeEditor(editor);
+        if (plainHttpLinks(text).some((u) => urls.includes(u))) {
+          editor.innerHTML = '';
+          hydrateEditorFromText(editor, secureLinks(text, urls));
+        }
+        emit();
+        caretToEnd();
+      },
     });
+    wrap.append(httpOffer.row);
+    let offersTimer = 0;
+    function scanLinkOffers(allowShow) {
+      scanTracking(allowShow);
+      httpOffer.scan(allowShow);
+    }
+    // On every change, a row that is up follows the text at once; a row that is not comes up
+    // after a pause in the typing, so it does not jump in under a link half typed.
+    linkOffersChanged = () => {
+      scanLinkOffers(false);
+      clearTimeout(offersTimer);
+      offersTimer = setTimeout(() => scanLinkOffers(true), HTTP_OFFER_PAUSE);
+    };
     // AFTER the paste lands, not instead of it. The note composer has its own paste
     // handler that inserts the plain text itself, and the comment box has none at all;
     // a scan on the next tick reads whatever either of them ended up with.
-    editor.addEventListener('paste', () => setTimeout(scanTracking, 0));
+    editor.addEventListener('paste', () => setTimeout(() => scanLinkOffers(true), 0));
 
     // ---- the attachment offer, for a URL pasted on its own ----
     //
@@ -1536,11 +2148,51 @@ window.SidecarCore = (function () {
     const attachLabel = h('span', { textContent: t('Attach this image') });
     attachBtn.append(icon('plus'), attachLabel);
     attachRow.append(attachBtn);
-    wrap.prepend(attachRow);
+    // PINNED WHERE THE WRITER IS. In the full-size composer the editor grows with the
+    // note and the page scrolls, so on a long note the row above it had scrolled out of
+    // sight by the time a URL was pasted at the end. There the row stays in its place
+    // while that place is on screen, and otherwise sits fixed at the top of the window,
+    // floating over the note, for as long as the editor is in view. Not position: sticky:
+    // .compose-page clips overflow-x, which makes it a scroll box that never scrolls. The
+    // slot keeps the row's height, so the text does not move when it lifts out. The panel's
+    // editor scrolls inside itself, under the row, which never leaves the screen there.
+    const attachSlot = h('div', { className: 'attach-slot' }, [attachRow]);
+    wrap.prepend(attachSlot);
+    const PIN_TOP = 16;
+    let pinWatching = false;
+    function placeAttachOffer() {
+      const hidden = attachRow.classList.contains('hidden');
+      let pin = false;
+      if (!hidden && editor.classList.contains('compose-editor-lg')) {
+        const slot = attachSlot.getBoundingClientRect();
+        const ed = editor.getBoundingClientRect();
+        pin = slot.top < PIN_TOP && ed.bottom > PIN_TOP + attachRow.offsetHeight + 24;
+        if (pin) {
+          attachSlot.style.minHeight = slot.height + 'px';
+          attachRow.style.left = slot.left + 'px';
+          attachRow.style.width = slot.width + 'px';
+        }
+      }
+      attachRow.classList.toggle('is-pinned', pin);
+      if (!pin) {
+        attachSlot.style.minHeight = '';
+        attachRow.style.left = '';
+        attachRow.style.width = '';
+      }
+    }
+    function watchAttachPin(on) {
+      if (on === pinWatching) return;
+      pinWatching = on;
+      const f = on ? 'addEventListener' : 'removeEventListener';
+      window[f]('scroll', placeAttachOffer, { capture: true, passive: true });
+      window[f]('resize', placeAttachOffer, { passive: true });
+    }
     let offeredUrl = null;
     function hideAttachOffer() {
       offeredUrl = null;
       attachRow.classList.add('hidden');
+      watchAttachPin(false);
+      placeAttachOffer();
     }
     function refreshAttachOffer() {
       if (!offeredUrl) return;
@@ -1580,6 +2232,8 @@ window.SidecarCore = (function () {
         offeredUrl = url;
         attachLabel.textContent = urlIsVideo(url) ? t('Attach this video') : t('Attach this image');
         attachRow.classList.remove('hidden');
+        watchAttachPin(true);
+        placeAttachOffer();
       }, 0);
     });
 
@@ -1641,8 +2295,11 @@ window.SidecarCore = (function () {
         syncEmptyClass();
         // A paste is not the only way a tail arrives. This is the path a restored draft
         // takes, so a link pasted yesterday is still offered today.
-        scanTracking();
+        scanLinkOffers(true);
       },
+      // Post asks this first: true when the press is held over an http link (createHttpOffer),
+      // and the caller stops. action is the button's name, for "Press Post again".
+      holdForHttp: (action) => httpOffer.hold(action),
       focus: () => editor.focus(),
       close: closeAcDropdown,
       refreshSuggestions: updateAcDropdown,
@@ -1672,7 +2329,8 @@ window.SidecarCore = (function () {
     const need = [...new Set(mentions.map((x) => x.pubkey))].filter((pk) => !named(pk));
     if (need.length) {
       try {
-        const relays = [...new Set([...(await deps.relayUrls(false)), 'wss://purplepag.es'])];
+        const indexers = (typeof self !== 'undefined' && self.SidecarRelayPolicy && self.SidecarRelayPolicy.INDEXER_RELAYS) || ['wss://purplepag.es'];
+        const relays = [...new Set([...(await deps.relayUrls(false)), ...indexers])];
         const events = await Promise.race([
           deps.poolQuerySync(relays, { kinds: [0], authors: need }),
           new Promise((res) => setTimeout(() => res([]), 6000)),
@@ -1797,6 +2455,15 @@ window.SidecarCore = (function () {
           if (used + m[4].length > maxLen) { pushText('…'); truncated = true; }
           else { container.append(codeInlineEl(m[4])); used += m[4].length; }
         }
+      } else if (m[5]) {
+        // A valid BOLT11 renders as a fixed-size card (like media or a quote box) rather
+        // than counting its 250+ bech32 characters against maxLen. An invalid match falls
+        // back to raw text so content is never silently dropped and still honors maxLen.
+        if (!truncated) {
+          const card = lightningInvoiceEl(m[5], m[0]);
+          if (card.classList.contains('ln-card')) pushBlock(card);
+          else pushText(m[0]);
+        }
       }
       last = PREVIEW_RE.lastIndex;
     }
@@ -1862,7 +2529,7 @@ window.SidecarCore = (function () {
       tags: [['t', 'upload'], ['x', hash], ['expiration', String(now + 300)]],
       content: 'Upload file',
     };
-    const signed = await deps.call({ type: 'SIDECAR_OWNER_SIGN', event: authEvent, expectedPubkey: forPubkey });
+    const signed = await deps.call(ownerSignMsg(authEvent, forPubkey));
     const authorization = 'Nostr ' + btoa(JSON.stringify(signed));
     let lastError;
     for (const server of servers) {
@@ -2141,6 +2808,99 @@ window.SidecarCore = (function () {
     }
   }
 
+  // ---- a photo larger than a note needs, redrawn smaller ----
+  //
+  // A phone photo is 4000 pixels across or more, and no client shows a note's picture at
+  // anything near that: it is megabytes to send, to store on someone's server and to download
+  // for everyone who scrolls past. So a picture staged in a note whose longest edge is past
+  // DOWNSCALE_MAX_EDGE is redrawn at that edge, on a Display P3 canvas as recompressImage
+  // draws (a wide-gamut photo keeps its color), and the result is kept only when it is
+  // smaller. Opaque pictures become JPEG; one with transparency keeps a format that holds it
+  // (PNG stays PNG, WebP stays WebP), since JPEG would turn its clear parts black. An HDR PNG
+  // stays as it is: one somebody chose went up untouched before this (recompressImage's
+  // rule), and a canvas would draw its raw signal gray. Animated GIFs and every other type
+  // are never redrawn: a canvas keeps the first frame of an animation and nothing else.
+  const DOWNSCALE_MAX_EDGE = 2048;
+  const DOWNSCALE_QUALITY = 0.85;
+  const DOWNSCALE_ALPHA_WEBP_QUALITY = 0.9;
+  const DOWNSCALE_MAX_PIXELS = 100 * 1000 * 1000; // past this a decode is not safe to try
+  const DOWNSCALE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+  // The decision, pure, so it can be tested without a canvas. `pic` is what is known about
+  // the picture: { type, width, height, hasAlpha, hdr }. Returns { keep: true, reason } or
+  // { keep: false, width, height, type, quality } for the redraw.
+  function downscalePlan(pic) {
+    const p = pic || {};
+    if (!DOWNSCALE_TYPES.has(p.type)) return { keep: true, reason: 'type' };
+    const w = Number(p.width);
+    const ht = Number(p.height);
+    if (!(w > 0 && ht > 0)) return { keep: true, reason: 'unreadable' };
+    const edge = Math.max(w, ht);
+    if (edge <= DOWNSCALE_MAX_EDGE) return { keep: true, reason: 'small' };
+    if (w * ht > DOWNSCALE_MAX_PIXELS) return { keep: true, reason: 'too-large' };
+    if (p.hdr && p.type === 'image/png') return { keep: true, reason: 'hdr' };
+    const scale = DOWNSCALE_MAX_EDGE / edge;
+    const out = {
+      keep: false,
+      width: Math.max(1, Math.round(w * scale)),
+      height: Math.max(1, Math.round(ht * scale)),
+    };
+    if (p.hasAlpha) {
+      return p.type === 'image/webp'
+        ? { ...out, type: 'image/webp', quality: DOWNSCALE_ALPHA_WEBP_QUALITY }
+        : { ...out, type: 'image/png' };
+    }
+    return { ...out, type: 'image/jpeg', quality: DOWNSCALE_QUALITY };
+  }
+
+  // The redraw is kept only when it is smaller than what it replaces: a screenshot of flat
+  // colors can come out of a canvas bigger at a quarter of the pixels.
+  function keepSmaller(original, candidate) {
+    return candidate && candidate.size > 0 && candidate.size < original.size ? candidate : original;
+  }
+
+  const EXT_FOR_TYPE = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif' };
+
+  async function downscaleImage(file) {
+    if (!file || !DOWNSCALE_TYPES.has(file.type) || typeof createImageBitmap !== 'function') return file;
+    let bitmap = null;
+    try {
+      const hdr = file.type === 'image/png' ? await pngHdrInfo(file) : null;
+      bitmap = await createImageBitmap(file);
+      const first = downscalePlan({ type: file.type, width: bitmap.width, height: bitmap.height, hdr: !!hdr });
+      if (first.keep) return file;
+      const { width: w, height: ht } = first;
+      const canvas = typeof OffscreenCanvas === 'function'
+        ? new OffscreenCanvas(w, ht)
+        : Object.assign(document.createElement('canvas'), { width: w, height: ht });
+      const ctx = canvas.getContext('2d', { colorSpace: 'display-p3' }) || canvas.getContext('2d');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(bitmap, 0, 0, w, ht);
+      // Transparency, read from the redrawn pixels: a JPEG has none to find.
+      let hasAlpha = false;
+      if (file.type !== 'image/jpeg') {
+        const px = ctx.getImageData(0, 0, w, ht).data;
+        for (let i = 3; i < px.length; i += 4) if (px[i] !== 255) { hasAlpha = true; break; }
+      }
+      const plan = downscalePlan({ type: file.type, width: bitmap.width, height: bitmap.height, hasAlpha });
+      if (plan.keep) return file;
+      const blob = canvas.convertToBlob
+        ? await canvas.convertToBlob({ type: plan.type, quality: plan.quality })
+        : await new Promise((res) => canvas.toBlob(res, plan.type, plan.quality));
+      if (!blob) return file;
+      // The type the browser actually wrote, which is PNG when it cannot write the one asked for.
+      const type = blob.type || plan.type;
+      const stem = String(file.name || 'image').replace(/\.[^.]+$/, '');
+      return keepSmaller(file, new File([blob], stem + (EXT_FOR_TYPE[type] || '.png'), { type }));
+    } catch (e) {
+      console.warn('[Upload] could not downscale the image; keeping it as it is:', e);
+      return file;
+    } finally {
+      if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+    }
+  }
+
   // A PHOTO CARRIES WHERE IT WAS TAKEN. A phone writes GPS coordinates, the camera and often
   // the owner's name into a JPEG's EXIF and XMP blocks, and every upload sent them along: to a
   // server that strips them, one that refuses the file for them ("Private metadata detected"),
@@ -2259,18 +3019,35 @@ window.SidecarCore = (function () {
   // (buildImetaTag): its type, its size in pixels if it is a picture, and its hash when the
   // URL is named by it, as a Blossom URL is, so the hash is known to be of the bytes served.
   async function uploadMedia(original, forPubkey, { pasted = false, info = null } = {}) {
+    const file = await prepareMedia(original, { pasted });
+    return uploadPrepared(file, forPubkey, { info });
+  }
+
+  // EVERYTHING THAT HAPPENS TO A FILE BEFORE IT LEAVES, and nothing that sends it: the type
+  // and size checks, HEIC refused, the private metadata stripped (failing closed), a large
+  // PNG re-encoded, and, for a picture staged in a note (`downscale`), a photo larger than it
+  // needs to be redrawn smaller. Shared by an upload made now (uploadMedia) and a picture
+  // kept in this browser until its post goes out (stageMedia), so both send the same bytes.
+  async function prepareMedia(original, { pasted = false, downscale = false } = {}) {
     if (await isHeic(original)) throw new Error(t('HEIC is not a supported image type. Try pasting the image instead.'));
     const isImg = original.type.startsWith('image/');
     const isVid = original.type.startsWith('video/');
     if (!isImg && !isVid) throw new Error(t('Choose an image or video'));
     if (original.size > 100 * 1024 * 1024) throw new Error(t('File too large (max 100MB)'));
     // A canvas writes no metadata, so only what goes up as chosen needs stripping.
-    const file = await recompressImage(await stripPrivateMetadata(original), {
+    let file = await recompressImage(await stripPrivateMetadata(original), {
       pasted,
       onHdr: () => {
         if (deps.onUploadNotice) deps.onUploadNotice(t('This pasted HDR photo may lose definition. Attach the original file for best results.'));
       },
     });
+    if (downscale && isImg) file = await downscaleImage(file);
+    return file;
+  }
+
+  // A prepared file, sent: the account's Blossom servers first, then nostr.build. Signed as
+  // `forPubkey`, which a staged picture gets at Post, from the account posting then.
+  async function uploadPrepared(file, forPubkey, { info = null } = {}) {
     const forPk = forPubkey || deps.activePubkey();
     const blossomUrl = await tryBlossomFirst(file, forPk);
     if (blossomUrl) {
@@ -2285,7 +3062,7 @@ window.SidecarCore = (function () {
       tags: [['u', url], ['method', 'POST']],
       content: '',
     };
-    const signed = await deps.call({ type: 'SIDECAR_OWNER_SIGN', event: authEvent, expectedPubkey: forPk });
+    const signed = await deps.call(ownerSignMsg(authEvent, forPk));
     const token = 'Nostr ' + btoa(JSON.stringify(signed));
     const form = new FormData();
     form.append('file', file);
@@ -2323,6 +3100,535 @@ window.SidecarCore = (function () {
       if (bmp.width > 0 && bmp.height > 0) info.dim = bmp.width + 'x' + bmp.height;
       bmp.close();
     } catch (_) {}
+  }
+
+  // ---- pictures kept in this browser until the post goes out ----
+  //
+  // A PICTURE ADDED TO A NOTE USED TO UPLOAD THE MOMENT IT WAS PICKED. Removed again, or left
+  // in a draft nobody posted, it stayed on the person's server anyway, a file nobody would
+  // ever link to. So a picture is prepared when it is added (the same checks, metadata
+  // stripping and recompression an upload always had, and a downscale) and kept here, in an
+  // IndexedDB store of the extension's own origin, which the panel and the full-size
+  // composer share. Its slot in the draft carries a `localId` and no `url` until the post
+  // is finalized: Post, or Save to relays, where another device would need the file.
+  // Videos still upload when they are added, and so does everything outside a note.
+  //
+  // A record is { id, blob, mime, name, dim, createdAt } while it waits, and once it has
+  // gone up, { id, url, mime, x, dim, uploadedAt } without the blob: a slot another page
+  // still holds by its localId then resolves to the URL instead of going up a second time.
+  // The startup sweep removes both kinds once no saved draft points at them.
+  const STAGED_DB = 'sidecar-staged-media';
+  const STAGED_STORE = 'files';
+  // An unsaved composer writes its draft within half a second; a record younger than this
+  // may belong to one, so the sweep leaves it alone.
+  const STAGED_GRACE_MS = 60 * 60 * 1000;
+  // What a staged picture is called in a preview's text until it has a URL. .invalid never
+  // resolves (RFC 2606), and renderNotePreview swaps it for the stored picture.
+  const STAGED_PREVIEW_PREFIX = 'https://staged.invalid/';
+  const STAGED_MISSING_POST = () => t('A picture in this post is no longer saved in this browser. Remove it, or add it again.');
+  const STAGED_MISSING_THUMB = () => t('This picture is no longer saved in this browser. Remove it, or add it again.');
+
+  function idbStagedBackend(factory) {
+    let dbp = null;
+    const open = () => dbp || (dbp = new Promise((resolve, reject) => {
+      const req = factory.open(STAGED_DB, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STAGED_STORE)) db.createObjectStore(STAGED_STORE, { keyPath: 'id' });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => { dbp = null; reject(req.error || new Error('indexedDB open failed')); };
+    }));
+    const run = async (mode, fn) => {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(STAGED_STORE, mode);
+        const req = fn(tx.objectStore(STAGED_STORE));
+        let out;
+        if (req) req.onsuccess = () => { out = req.result; };
+        tx.oncomplete = () => resolve(out);
+        tx.onerror = () => reject(tx.error || new Error('indexedDB failed'));
+        tx.onabort = () => reject(tx.error || new Error('indexedDB aborted'));
+      });
+    };
+    return {
+      get: (id) => run('readonly', (st) => st.get(id)).then((r) => r || null),
+      put: (rec) => run('readwrite', (st) => st.put(rec)).then(() => undefined),
+      del: (id) => run('readwrite', (st) => st.delete(id)).then(() => undefined),
+      all: () => run('readonly', (st) => st.getAll()).then((r) => r || []),
+    };
+  }
+
+  // The same four calls over a Map: for tests, and for a page with no IndexedDB.
+  function memoryStagedBackend() {
+    const map = new Map();
+    return {
+      get: async (id) => map.get(id) || null,
+      put: async (rec) => { map.set(rec.id, rec); },
+      del: async (id) => { map.delete(id); },
+      all: async () => [...map.values()],
+      map,
+    };
+  }
+
+  function newStagedId(now) {
+    let tail = Math.random().toString(16).slice(2, 10);
+    try {
+      const b = new Uint8Array(6);
+      crypto.getRandomValues(b);
+      tail = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+    } catch (_) {}
+    return 'st' + Number(now).toString(36) + tail;
+  }
+
+  function createStagedStore(backend, { now = () => Date.now() } = {}) {
+    async function add(file, meta) {
+      const at = now();
+      const id = newStagedId(at);
+      await backend.put({
+        id, blob: file, mime: file.type || '', name: file.name || '', dim: (meta && meta.dim) || '', createdAt: at,
+      });
+      return id;
+    }
+    async function markUploaded(id, info) {
+      const at = now();
+      await backend.put({ id, url: info.url, mime: info.mime || '', x: info.x || '', dim: info.dim || '', uploadedAt: at, createdAt: at });
+    }
+    // Non-destructive Memeify edit: keeps the untouched original blob beside the rendered
+    // meme blob and overlay state so reopening Memeify always edits the clean photo, and
+    // Reset restores it cleanly. markUploaded drops both blobs once the picture goes up.
+    async function saveMeme(id, rendered) {
+      const rec = await backend.get(id);
+      if (!rec || rec.url) return null;
+      const originalBlob = rec.originalBlob || rec.blob;
+      const originalMime = rec.originalMime || rec.mime || '';
+      const originalDim = rec.originalDim || rec.dim || '';
+      const originalName = rec.originalName || rec.name || '';
+      const mime = (rendered && rendered.mime) || rec.mime || 'image/jpeg';
+      const ext = EXT_FOR_TYPE[mime] || '.jpg';
+      const stem = String(originalName || 'image').replace(/\.[^.]+$/, '');
+      const updated = {
+        ...rec,
+        blob: rendered.blob,
+        mime,
+        dim: (rendered && rendered.dim) || rec.dim || '',
+        name: stem + ext,
+        originalBlob,
+        originalMime,
+        originalDim,
+        originalName,
+        meme: rendered.meme || null,
+      };
+      await backend.put(updated);
+      return updated;
+    }
+    async function clearMeme(id) {
+      const rec = await backend.get(id);
+      if (!rec || rec.url) return null;
+      const restored = {
+        id: rec.id,
+        blob: rec.originalBlob || rec.blob,
+        mime: rec.originalMime || rec.mime || '',
+        name: rec.originalName || rec.name || '',
+        dim: rec.originalDim || rec.dim || '',
+        createdAt: rec.createdAt || now(),
+      };
+      await backend.put(restored);
+      return restored;
+    }
+    // Every record no saved draft points at, once it is older than the grace period.
+    // Returns how many went.
+    async function sweep(referenced, { graceMs = STAGED_GRACE_MS } = {}) {
+      const t0 = now();
+      let gone = 0;
+      for (const rec of await backend.all()) {
+        if (!rec || referenced.has(rec.id)) continue;
+        const at = rec.uploadedAt || rec.createdAt || 0;
+        if (t0 - at < graceMs) continue;
+        await backend.del(rec.id);
+        gone++;
+      }
+      return gone;
+    }
+    return { add, get: (id) => backend.get(id), markUploaded, saveMeme, clearMeme, remove: (id) => backend.del(id), sweep };
+  }
+
+  // A slot waiting for its upload: a picture with a localId and no URL yet.
+  const isStagedSlot = (m) => !!(m && m.localId && !m.url && !m.quote);
+  const MEME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+  const isMemeableSlot = (m) => isStagedSlot(m) && !m.isVideo && MEME_TYPES.has(m.mime);
+  function hasStaged(media) { return (media || []).some(isStagedSlot); }
+
+  // Every localId a set of saved drafts points at: the drafts store's values, each slot of
+  // each, whatever account or kind of slot it is (note, reply, poll, set aside).
+  function stagedIdsIn(drafts) {
+    const ids = new Set();
+    for (const d of Object.values(drafts || {})) {
+      for (const m of (d && Array.isArray(d.media) ? d.media : [])) if (isStagedSlot(m)) ids.add(m.localId);
+    }
+    return ids;
+  }
+
+  // The slot as it went up: its URL and what its imeta tag says, the localId gone.
+  function applyUploaded(m, info) {
+    m.url = info.url;
+    m.isVideo = false;
+    if (info.mime) m.mime = info.mime;
+    if (info.x) m.x = info.x; else delete m.x;
+    if (info.dim) m.dim = info.dim;
+    delete m.localId;
+    delete m.name;
+    delete m.memed;
+    delete m.memeRev;
+  }
+
+  // The staged slots whose picture is not in this browser any more (another profile's
+  // draft, storage cleared): their indices in `media`.
+  async function missingStaged(media, store) {
+    const out = [];
+    const list = media || [];
+    for (let i = 0; i < list.length; i++) {
+      if (!isStagedSlot(list[i])) continue;
+      let rec = null;
+      try { rec = await store.get(list[i].localId); } catch (_) {}
+      if (!rec) out.push(i);
+    }
+    return out;
+  }
+
+  // THE POST IS GOING OUT: every staged picture goes up, in the strip's order, and its slot
+  // gets the URL and the imeta facts in place (the slots are the draft's own). A picture
+  // already uploaded, from an earlier try or another page, is filled from its record and
+  // not sent again. FAILS CLOSED: a missing picture, or an upload that fails, throws, and
+  // the slots before it keep their URLs so a retry sends only the rest. `upload(file, info)`
+  // returns the URL and fills `info`; `onProgress(done, total)` is told as each one lands.
+  async function finalizeStaged(media, { store, upload, onProgress } = {}) {
+    const list = media || [];
+    const total = list.filter(isStagedSlot).length;
+    let done = 0;
+    for (const m of list) {
+      if (!isStagedSlot(m)) continue;
+      const id = m.localId;
+      const rec = await store.get(id);
+      if (!rec) {
+        const e = new Error(STAGED_MISSING_POST());
+        e.stagedMissing = true;
+        throw e;
+      }
+      let info;
+      if (rec.url) {
+        info = { url: rec.url, mime: rec.mime, x: rec.x, dim: rec.dim };
+      } else {
+        const blob = rec.blob;
+        const file = typeof File === 'function' && blob instanceof File ? blob
+          : new File([blob], rec.name || 'image', { type: rec.mime || (blob && blob.type) || '' });
+        const got = {};
+        let url;
+        try { url = await upload(file, got); } catch (e) { if (e) e.uploadFailed = true; throw e; }
+        if (!url) { const e = new Error(t('Upload returned no URL')); e.uploadFailed = true; throw e; }
+        info = { url, mime: got.mime || rec.mime, x: got.x, dim: got.dim || rec.dim };
+        try { await store.markUploaded(id, info); } catch (_) {}
+      }
+      applyUploaded(m, info);
+      done++;
+      if (onProgress) { try { onProgress(done, total); } catch (_) {} }
+    }
+    return done;
+  }
+
+  // Staged slots another page already uploaded take their URLs, without uploading anything.
+  // True when one changed.
+  async function resolveUploaded(media, store) {
+    let changed = false;
+    for (const m of media || []) {
+      if (!isStagedSlot(m)) continue;
+      let rec = null;
+      try { rec = await store.get(m.localId); } catch (_) {}
+      if (rec && rec.url) { applyUploaded(m, rec); changed = true; }
+    }
+    return changed;
+  }
+
+  // The same slots in a stored copy of the draft, after `finalized` (a copy of its media,
+  // finalized) went up: each slot that was staged under a localId that now has a URL takes
+  // it. Pure; returns a new array.
+  function mergeUploaded(stored, stagedIds, finalized) {
+    const byId = new Map();
+    (stagedIds || []).forEach((id, i) => { if (id && finalized[i] && finalized[i].url) byId.set(id, finalized[i]); });
+    return (stored || []).map((m) => {
+      if (!isStagedSlot(m) || !byId.has(m.localId)) return m;
+      const copy = { ...m };
+      applyUploaded(copy, byId.get(m.localId));
+      return copy;
+    });
+  }
+
+  // ---- this page's store, and the pictures drawn from it ----
+  let stagedStoreInstance = null;
+  function stagedStore() {
+    if (!stagedStoreInstance) {
+      let backend;
+      try { backend = window.indexedDB ? idbStagedBackend(window.indexedDB) : memoryStagedBackend(); }
+      catch (_) { backend = memoryStagedBackend(); }
+      stagedStoreInstance = createStagedStore(backend);
+    }
+    return stagedStoreInstance;
+  }
+  // Tests hand in a backend of their own.
+  function useStagedBackend(backend, opts) { stagedStoreInstance = createStagedStore(backend, opts); stagedUrls.clear(); }
+
+  // One object URL per picture for the life of the page, so a strip redrawn on every change
+  // does not make a new one each time. Revoked when the picture goes and when the page does.
+  const stagedUrls = new Map(); // localId -> Promise<string|null>
+  function stagedSrc(localId) {
+    if (!localId) return Promise.resolve(null);
+    if (stagedUrls.has(localId)) return stagedUrls.get(localId);
+    const p = stagedStore().get(localId).then((rec) => {
+      if (!rec) return null;
+      if (rec.url) return rec.url;
+      return rec.blob ? URL.createObjectURL(rec.blob) : null;
+    }).catch(() => null);
+    stagedUrls.set(localId, p);
+    // A miss is not remembered: nothing would bring the picture back, but nothing is lost
+    // by asking again.
+    p.then((src) => { if (!src && stagedUrls.get(localId) === p) stagedUrls.delete(localId); });
+    return p;
+  }
+  function revokeStagedSrc(localId) {
+    const p = stagedUrls.get(localId);
+    if (!p) return;
+    stagedUrls.delete(localId);
+    p.then((src) => { if (src && src.startsWith('blob:')) { try { URL.revokeObjectURL(src); } catch (_) {} } });
+  }
+  function revokeAllStagedSrc() { for (const id of [...stagedUrls.keys()]) revokeStagedSrc(id); }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pagehide', revokeAllStagedSrc);
+  }
+
+  // A thumbnail's picture: the stored one for a staged slot, or the cell marked missing.
+  // Returns false for a slot with a URL, which the page draws as it always has.
+  function fillStagedThumb(el, cell, m) {
+    if (!isStagedSlot(m)) return false;
+    // Named, so an upload started from the attachments list can find it (paintUploadingNow),
+    // and striped already when the strip repaints while that upload is still going.
+    if (cell) {
+      cell.dataset.localId = m.localId;
+      cell.classList.toggle('is-uploading', uploadsNow.has(m.localId));
+    }
+    stagedSrc(m.localId).then((src) => {
+      if (src) { el.src = src; return; }
+      markStagedMissing(cell);
+    });
+    return true;
+  }
+  function markStagedMissing(cell) {
+    if (!cell || cell.classList.contains('is-missing')) return;
+    cell.classList.add('is-broken', 'is-missing');
+    cell.title = STAGED_MISSING_THUMB();
+    const mark = icon('alert');
+    mark.classList.add('compose-thumb-missing');
+    cell.prepend(mark);
+  }
+
+  // Removed from the draft, or the draft thrown away: its pictures go from this browser too.
+  // Best effort and quiet; the sweep catches what this misses.
+  async function discardStaged(media) {
+    for (const m of media || []) {
+      if (!m || !m.localId) continue;
+      revokeStagedSrc(m.localId);
+      try { await stagedStore().remove(m.localId); } catch (_) {}
+    }
+  }
+
+  // THE STARTUP SWEEP: pictures no saved draft points at. `readDrafts` reads the whole
+  // drafts store; nothing is deleted unless it answers with one (a locked store answers
+  // null, and an empty answer from a store that could not be read must not read as "no
+  // drafts"). Once per page.
+  let stagedSwept = false;
+  async function sweepStagedOnce(readDrafts) {
+    if (stagedSwept) return 0;
+    let all = null;
+    try { all = await readDrafts(); } catch (_) { return 0; }
+    if (!all || typeof all !== 'object') return 0;
+    stagedSwept = true;
+    try { return await stagedStore().sweep(stagedIdsIn(all)); } catch (_) { return 0; }
+  }
+
+  // What a preview shows: the note as it will go out, a staged picture standing in by a
+  // placeholder URL that renderNotePreview draws from the store.
+  const STAGED_EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'image/avif': 'avif', 'image/bmp': 'bmp' };
+  function previewNoteContent(text, media) {
+    return composeNoteContent(text, (media || []).map((m) => (isStagedSlot(m)
+      ? { ...m, url: STAGED_PREVIEW_PREFIX + m.localId + '.' + (STAGED_EXT[m.mime] || 'jpg') }
+      : m)));
+  }
+  function stagedIdFromPreviewUrl(url) {
+    if (!String(url).startsWith(STAGED_PREVIEW_PREFIX)) return null;
+    return String(url).slice(STAGED_PREVIEW_PREFIX.length).replace(/\.[a-z]+$/, '') || null;
+  }
+
+  // The composers' two ends of it, through installComposer: a picture prepared and kept,
+  // and the staged pictures of a draft sent, as the account posting.
+  async function stageMedia(original, forPubkey, { pasted = false } = {}) {
+    const file = await prepareMedia(original, { pasted, downscale: true });
+    let dim = '';
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bmp = await createImageBitmap(file);
+        if (bmp.width > 0 && bmp.height > 0) dim = bmp.width + 'x' + bmp.height;
+        bmp.close();
+      } catch (_) {}
+    }
+    let localId;
+    try {
+      localId = await stagedStore().add(file, { dim });
+    } catch (e) {
+      // NO STORE TO KEEP IT IN (a browser that refuses IndexedDB here, a full disk): it goes
+      // up now, as every picture did before, rather than not at all.
+      uploadLog('warn', 'could not keep the picture in this browser; uploading it now', { error: String((e && e.message) || e) });
+      const info = {};
+      const url = await uploadPrepared(file, forPubkey, { info });
+      return { url, isVideo: false, ...info };
+    }
+    const slot = { localId, isVideo: false, mime: file.type };
+    if (dim) slot.dim = dim;
+    if (file.name) slot.name = String(file.name).slice(0, 200);
+    return slot;
+  }
+  // ONE PICTURE UP NOW, asked for from its row in the drawer, so its link can be copied
+  // before the post goes out. The same path Post takes, for that one slot: it gets its URL
+  // and imeta facts in place and the browser's copy is let go. One upload per picture
+  // however often it is tapped, and Post waits for any still going rather than sending the
+  // same picture twice.
+  const uploadsNow = new Map(); // localId -> Promise
+  // THE COLLAPSED LINE SAYS IT TOO. With the list of links folded, the striped thumbnails
+  // were the only sign a picture was going up; the line under them ("2 attachments") now
+  // reads "Uploading…" until the last one lands. Open, the rows say it themselves, so the
+  // line keeps its count. Each line registers its repaint here; one gone from the page is
+  // dropped the next time an upload starts or ends.
+  const uploadLines = new Set();
+  function uploadLine(labelEl, getItems, isOpen, countText) {
+    const paint = () => {
+      const busy = !isOpen() && getItems().some((m) => m && isStagedSlot(m) && uploadsNow.has(m.localId));
+      labelEl.textContent = busy ? t('Uploading…') : countText();
+      labelEl.classList.toggle('is-uploading', busy);
+      return busy;
+    };
+    paint.el = labelEl;
+    uploadLines.add(paint);
+    return paint;
+  }
+  function paintUploadLines() {
+    for (const paint of [...uploadLines]) {
+      if (!paint.el.isConnected) { uploadLines.delete(paint); continue; }
+      paint();
+    }
+  }
+  function uploadStagedNow(m, forPubkey) {
+    if (!isStagedSlot(m)) return Promise.resolve(0);
+    const id = m.localId;
+    if (uploadsNow.has(id)) return uploadsNow.get(id);
+    const forPk = forPubkey || deps.activePubkey();
+    const p = finalizeStaged([m], {
+      store: stagedStore(),
+      upload: (file, info) => uploadPrepared(file, forPk, { info }),
+    }).then((n) => {
+      revokeStagedSrc(id);
+      // Its link row, when the page repaints, shows the copy button's check once: the
+      // upload asked for is done, and this is the link it was for.
+      if (m.url) justUploaded.add(m.url);
+      return n;
+    });
+    uploadsNow.set(id, p);
+    paintUploadingNow(id, true);
+    const done = () => {
+      if (uploadsNow.get(id) === p) uploadsNow.delete(id);
+      paintUploadingNow(id, false);
+    };
+    p.then(done, done);
+    return p;
+  }
+  const justUploaded = new Set(); // URLs whose row has not yet shown that they landed
+  // EVERY PLACE THIS PICTURE IS SHOWN, WHICHEVER UPLOAD SENT IT: its row's own button or
+  // Post. Its thumbnails are striped, and its row in the attachments list says so in the
+  // name's place, its button held; the icon alone was too small a change to see.
+  function paintUploadingNow(id, on) {
+    if (typeof document === 'undefined') return;
+    for (const cell of document.querySelectorAll('.compose-thumb[data-local-id]')) {
+      if (cell.dataset.localId === id) cell.classList.toggle('is-uploading', on);
+    }
+    for (const row of document.querySelectorAll('.compose-media-row.is-staged[data-local-id]')) {
+      if (row.dataset.localId === id) paintStagedRow(row, on);
+    }
+    paintUploadLines();
+  }
+  function paintStagedRow(rowEl, on) {
+    rowEl.classList.toggle('is-uploading', on);
+    const name = rowEl.querySelector('.compose-media-url');
+    if (name) name.textContent = on ? t('Uploading…') : (rowEl.dataset.name || '');
+    const memeBtn = rowEl.querySelector('.compose-media-meme');
+    if (memeBtn) memeBtn.disabled = on;
+    const btn = rowEl.querySelector('.compose-media-upload');
+    if (!btn) return;
+    btn.disabled = on;
+    btn.classList.toggle('is-busy', on);
+    if (on) btn.setAttribute('aria-busy', 'true'); else btn.removeAttribute('aria-busy');
+    btn.title = on ? t('Uploading…') : t('Upload media now');
+  }
+  function isStagedUploading(localId) { return !!(localId && uploadsNow.has(localId)); }
+  async function readStagedMeme(m) {
+    if (!isMemeableSlot(m)) return null;
+    const rec = await stagedStore().get(m.localId);
+    if (!rec || rec.url) return null;
+    const blob = rec.originalBlob || rec.blob;
+    if (!blob) return null;
+    return {
+      blob,
+      mime: rec.originalMime || rec.mime || m.mime || '',
+      name: rec.originalName || rec.name || m.name || '',
+      meme: rec.meme || null,
+    };
+  }
+  async function saveStagedMeme(m, rendered) {
+    if (!isStagedSlot(m) || !rendered || !rendered.blob) return null;
+    const updated = await stagedStore().saveMeme(m.localId, rendered);
+    if (!updated) return null;
+    m.mime = updated.mime || m.mime;
+    if (updated.dim) m.dim = updated.dim;
+    if (updated.name) m.name = String(updated.name).slice(0, 200);
+    m.memed = true;
+    m.memeRev = (m.memeRev || 0) + 1;
+    revokeStagedSrc(m.localId);
+    return updated;
+  }
+  async function clearStagedMeme(m) {
+    if (!isStagedSlot(m)) return null;
+    const restored = await stagedStore().clearMeme(m.localId);
+    if (!restored) return null;
+    m.mime = restored.mime || m.mime;
+    if (restored.dim) m.dim = restored.dim;
+    if (restored.name) m.name = String(restored.name).slice(0, 200);
+    delete m.memed;
+    m.memeRev = (m.memeRev || 0) + 1;
+    revokeStagedSrc(m.localId);
+    return restored;
+  }
+  async function finalizeMedia(media, forPubkey, { onProgress } = {}) {
+    // A picture already going up from its row lands first; a failed one is tried again here.
+    await Promise.allSettled([...uploadsNow.values()]);
+    const forPk = forPubkey || deps.activePubkey();
+    // ONE PICTURE AT A TIME, THE WAY ITS OWN UPLOAD BUTTON SENDS IT, so Post looks the same:
+    // each thumbnail striped while it goes, and its row busy if the list is drawn again. In
+    // order, and FAILS CLOSED as finalizeStaged does: the first that fails stops the rest,
+    // and the ones before it keep their URLs.
+    const staged = (media || []).filter(isStagedSlot);
+    let done = 0;
+    for (const m of staged) {
+      await uploadStagedNow(m, forPk);
+      done++;
+      if (onProgress) { try { onProgress(done, staged.length); } catch (_) {} }
+    }
+    return done;
   }
 
   // ---- NIP-92 imeta alt text, the write side ----
@@ -2462,13 +3768,15 @@ window.SidecarCore = (function () {
     if (opts.url && opts.isVideo) {
       // A video is never decoded for a 36px square: its cover glyph stands in for it.
       head.append(h('span', { className: 'compose-alt-thumb compose-alt-thumb-vid' }, [icon('video')]));
-    } else if (opts.url) {
+    } else if (opts.url || opts.localId) {
       const im = document.createElement('img');
       im.className = 'compose-alt-thumb';
       // Same reason every other media element here carries it: media hosts 403 a
       // chrome-extension:// referrer.
       im.referrerPolicy = 'no-referrer';
-      im.src = opts.url;
+      // A picture staged in this browser is drawn from there (see stagedSrc).
+      if (opts.url) im.src = opts.url;
+      else stagedSrc(opts.localId).then((src) => { if (src) im.src = src; });
       head.append(im);
     }
     head.append(h('span', { className: 'compose-alt-hint', textContent: opts.isVideo ? t('Describe this video for anyone who may not be able to see it.') : t('Describe this image for anyone who may not be able to see it.') }));
@@ -2766,8 +4074,73 @@ window.SidecarCore = (function () {
     return target ? replyTags(target, '').kind : null;
   }
 
-  function replyTags(target, selfPubkey) {
+  // WHERE TO FIND WHAT A REPLY POINTS AT. NIP-10 asks for a relay URL in each e tag and
+  // the referenced note's author in its fifth slot: the relay is the first place a reader
+  // looks, and the author is how an outbox reader finds the note on that author's own write
+  // relays when the relay does not have it. Replies went out with "" and no author, so a
+  // client that had not already loaded the parent had nowhere to start.
+  //
+  // replyTags takes `hints`, a map from an author's pubkey to one of their write relays,
+  // resolved by the caller (the core does no network). These are the authors to look up.
+  function replyHintAuthors(target) {
+    if (!target) return [];
+    const tgTags = target.tags || [];
+    const rootE = tgTags.find((t) => t[0] === 'e' && t[3] === 'root' && t[1]);
+    const rootUpper = tgTags.find((t) => t[0] === 'E' && t[1]);
+    const out = [target.pubkey];
+    if (rootE) out.push(rootE[4]);
+    if (rootUpper) out.push(rootUpper[3]);
+    return [...new Set(out.filter((pk) => /^[0-9a-f]{64}$/.test(pk || '')))];
+  }
+
+  // WHERE THE NOTE BEING ANSWERED LIVES, as the address a client opens. The reply block
+  // links to it so the thread is one click away while the reply is being written: a reply
+  // started from the bell shows one note, and the conversation it sits in is the client's
+  // to show. An article or other addressable note goes by its naddr, so the link opens it
+  // as it stands now rather than the revision that was answered. '' when the event has no
+  // usable id, and the caller then draws no link. nip19 is passed in: the core does no I/O
+  // and the tests lift this by its source.
+  function replyTargetEntity(target, nip19) {
+    if (!target || !/^[0-9a-f]{64}$/i.test(target.id || '')) return '';
+    const author = /^[0-9a-f]{64}$/i.test(target.pubkey || '') ? target.pubkey.toLowerCase() : undefined;
+    const kind = Number.isInteger(target.kind) && target.kind >= 0 ? target.kind : undefined;
+    try {
+      if (author && kind >= 30000 && kind < 40000) {
+        const d = (target.tags || []).find((t) => Array.isArray(t) && t[0] === 'd');
+        if (d) return nip19.naddrEncode({ kind, pubkey: author, identifier: String(d[1] == null ? '' : d[1]), relays: [] });
+      }
+      return nip19.neventEncode({ id: target.id.toLowerCase(), author, kind, relays: [] });
+    } catch (_) { return ''; }
+  }
+
+  // "Open in <client>", drawn into `el` with the client's name in a box of its own. The name
+  // is whatever a custom client's owner typed, so it can be long, and when the row is too
+  // narrow it is the NAME that is cut, at its own end: one ellipsis on the whole label cut
+  // at the line's end, which in a right-to-left language is where a Latin name STARTS, so
+  // the part saying which client it is went first. Still one translated sentence, split at
+  // the name, so each language keeps its own word order. The whole label is the tooltip.
+  function fillOpenInClient(el, label) {
+    const MARK = '\uE000';
+    const parts = t('Open in {{client}}', { client: MARK }).split(MARK);
+    const whole = t('Open in {{client}}', { client: label });
+    el.textContent = '';
+    el.title = whole;
+    if (parts.length !== 2) { el.textContent = whole; return; }
+    if (parts[0]) el.append(h('span', { className: 'open-in-words', textContent: parts[0] }));
+    el.append(h('span', { className: 'open-in-name', dir: 'auto', textContent: label }));
+    if (parts[1]) el.append(h('span', { className: 'open-in-words', textContent: parts[1] }));
+  }
+
+  function replyTags(target, selfPubkey, hints) {
     const tags = [];
+    // RELAY HINTS (see replyHintAuthors). Inline, not module-level, because the tests lift
+    // this function by its source. Anything but a plain wss:// URL is no hint: a relay list
+    // is someone else's event, and its strings would end up in our signed note.
+    const isHint = (url) => typeof url === 'string' && /^wss:\/\/[^\s"'<>\\]{1,200}$/i.test(url);
+    const relayHint = (pk) => (pk && hints && Object.prototype.hasOwnProperty.call(hints, pk) && isHint(hints[pk]) ? hints[pk] : '');
+    // A relay already named in someone's tag is kept when it is one; else the author's.
+    const keptHint = (url, pk) => (isHint(url) ? url : relayHint(pk));
+    const isPubkey = (pk) => /^[0-9a-f]{64}$/.test(pk || '');
     const tgTags = (target && target.tags) || [];
     const id = target && target.id;
     const author = target && target.pubkey;
@@ -2801,8 +4174,8 @@ window.SidecarCore = (function () {
         const rootE = tgTags.find((t) => t[0] === 'E' && t[3]);
         if (rootE) tags.push(['P', rootE[3]]);
       }
-      // Parent: the comment being answered.
-      tags.push(['e', id], ['k', String(target.kind)]);
+      // Parent: the comment being answered, with where to find it and who wrote it.
+      tags.push(['e', id, relayHint(author), author], ['k', String(target.kind)]);
       return { kind: WEB_COMMENT_KIND, tags: [...tags, ...people] };
     }
 
@@ -2816,17 +4189,28 @@ window.SidecarCore = (function () {
       const d = kind >= 30000 && kind < 40000 ? ((tgTags.find((t) => t[0] === 'd') || [])[1] || '') : null;
       const address = d !== null ? `${kind}:${author}:${d}` : null;
       if (address) tags.push(['A', address]);
-      tags.push(['E', id, '', author], ['K', String(kind)], ['P', author]);
+      const hint = relayHint(author);
+      tags.push(['E', id, hint, author], ['K', String(kind)], ['P', author]);
       if (address) tags.push(['a', address]);
-      tags.push(['e', id, '', author], ['k', String(kind)]);
+      tags.push(['e', id, hint, author], ['k', String(kind)]);
       return { kind: WEB_COMMENT_KIND, tags: [...tags, ...people] };
     }
 
     // NIP-10. Reuse the target's root when it has one; otherwise the target is the root.
-    const rootTag = tgTags.find((t) => t[0] === 'e' && t[3] === 'root' && t[1]);
+    // Older clients sometimes emit positional NIP-10 e-tags without a "root" marker:
+    // when no marked root/reply tag is present, the first non-mention e-tag is the root,
+    // so replying to a legacy reply keeps the thread intact instead of splitting it.
+    // The root keeps the relay and author the parent named for it; a parent that is
+    // itself the root is named by its own author.
+    const eTags = tgTags.filter((t) => t[0] === 'e' && t[1]);
+    const hasMarked = eTags.some((t) => t[3] === 'root' || t[3] === 'reply');
+    const rootTag = eTags.find((t) => t[3] === 'root')
+      || (!hasMarked ? eTags.find((t) => t[3] !== 'mention') : null);
     const root = rootTag ? rootTag[1] : id;
-    tags.push(['e', root, '', 'root']);
-    if (root !== id) tags.push(['e', id, '', 'reply']);
+    const rootAuthor = rootTag ? (isPubkey(rootTag[4] || '') ? rootTag[4] : '') : author;
+    const rootRelay = rootTag ? keptHint(rootTag[2], rootAuthor) : relayHint(author);
+    tags.push(rootAuthor ? ['e', root, rootRelay, 'root', rootAuthor] : ['e', root, rootRelay, 'root']);
+    if (root !== id) tags.push(['e', id, relayHint(author), 'reply', author]);
     return { kind: 1, tags: [...tags, ...people] };
   }
 
@@ -2945,6 +4329,143 @@ window.SidecarCore = (function () {
     return out;
   }
 
+  // LINKS THAT GO OUT OVER PLAIN HTTP. A post is read on other people's screens, and a link
+  // typed or pasted with http:// by accident (an old bookmark, a page that dropped the s)
+  // sends every reader there unencrypted. Before anything publishes, every composer asks
+  // about these and offers to switch them to https. Not inside code, where an http:// is
+  // usually the point, and not for hosts that have no https to switch to: this machine, a
+  // local network name, a bare IP address, a Tor or I2P address.
+  const HTTP_LINK_RE = /\bhttp:\/\/[^\s<>"'`]+/gi;
+  const HTTP_LINK_TAIL = /[.,;:!?)\]}*_]+$/; // the sentence's punctuation, not the link's
+  function httpLinkHostExempt(host) {
+    const name = String(host || '').toLowerCase().replace(/\.$/, '');
+    if (!name || name.startsWith('[')) return true; // nothing, or an IPv6 address
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(name)) return true; // an IPv4 address
+    if (/(^|\.)(localhost|local|onion|i2p|internal|lan|home\.arpa)$/.test(name)) return true;
+    return !name.includes('.'); // a one-word name only means something on a local network
+  }
+  const proseParts = (text) => String(text || '').split(/(```[\s\S]*?```|`[^`\n]+`)/);
+  // Each distinct http:// link in the text, as written, in order.
+  function plainHttpLinks(text) {
+    const out = [];
+    proseParts(text).forEach((part, i) => {
+      if (i % 2) return;
+      for (const m of part.matchAll(HTTP_LINK_RE)) {
+        const url = m[0].replace(HTTP_LINK_TAIL, '');
+        let host;
+        try { host = new URL(url).hostname; } catch (_) { continue; }
+        if (!httpLinkHostExempt(host) && !out.includes(url)) out.push(url);
+      }
+    });
+    return out;
+  }
+  // The text with those links (as plainHttpLinks gave them) switched to https, and nothing else
+  // touched: the rest of each link, its case, code, and any http link not in the list.
+  function secureLinks(text, urls) {
+    const want = new Set(urls || []);
+    return proseParts(text)
+      .map((part, i) => (i % 2 ? part : part.replace(HTTP_LINK_RE, (m) => (
+        want.has(m.replace(HTTP_LINK_TAIL, '')) ? 'https://' + m.slice('http://'.length) : m
+      ))))
+      .join('');
+  }
+  // The same switch made in an editor's own text nodes, as removeUrlFromEditor cuts a URL:
+  // the caret, the mention pills and every other word stay where they were. The caller
+  // re-reads the editor afterwards (its sync), and falls back to setText if a link was
+  // somehow split across nodes and survived.
+  function secureLinksInEditor(editor, urls) {
+    const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+    let wn;
+    while ((wn = walker.nextNode())) {
+      if (!/http:\/\//i.test(wn.textContent)) continue;
+      const next = secureLinks(wn.textContent, urls);
+      if (next !== wn.textContent) wn.textContent = next;
+    }
+  }
+  // THE OFFER, in a row of its own under what is being written, as the tracking-tags offer
+  // is: a quiet Use https, on screen while an http link is in the text. Use https switches
+  // the links where they were written and publishes nothing. Nothing stops for it until
+  // Post: the first press with an http link still in the text is held, the row says so in
+  // the accent, and a second press sends the links as they are. A different set of links
+  // is asked about afresh.
+  //
+  // read() is the text being written; fix(urls) switches those links in it. changed() after
+  // an edit: the row updates at once when it is up, and comes up only after a pause, so it
+  // does not jump in under a link half typed.
+  const HTTP_OFFER_PAUSE = 700;
+  const HTTP_LINKS_NAMED = 3;
+  function createHttpOffer({ read, fix }) {
+    // Held, the note says why nothing went out and names the links, so the http ones can be
+    // found in a long post: up to three, each on its own line and cut short when long (the
+    // full address is its title), then how many more.
+    const noteText = h('p', { className: 'http-note-text' });
+    const noteLinks = h('ul', { className: 'http-note-links' });
+    const note = h('div', { className: 'http-note hidden' }, [noteText, noteLinks]);
+    note.setAttribute('aria-live', 'polite');
+    const btn = h('button', { className: 'mini ghost compose-add http-fix', type: 'button' });
+    const btnLabel = h('span', { textContent: t('Use https') });
+    btn.append(icon('lock'), btnLabel);
+    const row = h('div', { className: 'http-row hidden' }, [note, btn]);
+    let links = [];
+    let held = null; // the links the last held press was about
+    let timer = 0;
+    const keyOf = (l) => l.join('\n');
+    function release() {
+      held = null;
+      row.classList.remove('is-held');
+      hide(note);
+      noteText.textContent = '';
+      noteLinks.replaceChildren();
+    }
+    // The count only when there is more than one, as on the tracking button.
+    function paintButton() {
+      btnLabel.textContent = links.length > 1
+        ? tn('Use https for {{count}} link', 'Use https for {{count}} links', links.length)
+        : t('Use https');
+    }
+    function scan(allowShow) {
+      links = plainHttpLinks(read());
+      if (!links.length) { release(); hide(row); return; }
+      if (held !== null && held !== keyOf(links)) release();
+      paintButton();
+      if (allowShow) show(row);
+    }
+    function changed() {
+      scan(false);
+      clearTimeout(timer);
+      timer = setTimeout(() => scan(true), HTTP_OFFER_PAUSE);
+    }
+    // True when the press is held: the caller stops there, and the next press goes.
+    function hold(action) {
+      scan(true);
+      if (!links.length) return false;
+      const key = keyOf(links);
+      if (held === key) return false;
+      held = key;
+      noteText.textContent = tn(
+        'This link uses http, not https. Press {{action}} again to send it as is.',
+        'These {{count}} links use http, not https. Press {{action}} again to send them as is.',
+        links.length, { action });
+      // Each with the warning triangle, so the list reads as the problem at a glance.
+      noteLinks.replaceChildren(...links.slice(0, HTTP_LINKS_NAMED).map((u) => h('li', { title: u }, [icon('alert'), h('span', { textContent: u, dir: 'ltr' })])));
+      if (links.length > HTTP_LINKS_NAMED) {
+        const more = links.length - HTTP_LINKS_NAMED;
+        noteLinks.append(h('li', { className: 'http-note-more', textContent: tn('and {{count}} more', 'and {{count}} more', more) }));
+      }
+      show(note);
+      row.classList.add('is-held');
+      show(row);
+      return true;
+    }
+    btn.addEventListener('click', () => {
+      const urls = links.slice();
+      release();
+      fix(urls);
+      scan(true);
+    });
+    return { row, scan, changed, hold, release };
+  }
+
   function noteBodyTags(prose, NT, threadTags) {
     const pTags = mentionPTags(prose, NT);
     const quotes = quoteTags(prose, NT);
@@ -3003,36 +4524,99 @@ window.SidecarCore = (function () {
     return null;
   }
 
+  // THE POST A LINK OR A PAGE IS ABOUT, for Reply with Sidecar. Clients put the post in
+  // the address in their own ways (/notes/nevent1…, /e/note1…, njump's /nevent1…, a
+  // recipe's /recipe/naddr1…, nostr:nevent1…), so this looks for the first note1,
+  // nevent1 or naddr1 anywhere in the text that decodes, rather than knowing each client.
+  // An naddr is a post by its address (an article, a recipe), found by kind, author and
+  // d tag. A profile (npub, nprofile) is not a post, and gives null.
+  function findPostRef(text, NT) {
+    const s = String(text || '');
+    const re = /(?:note|nevent|naddr)1[023456789acdefghjklmnpqrstuvwxyz]+/gi;
+    let m;
+    while ((m = re.exec(s))) {
+      try {
+        const d = NT.nip19.decode(m[0].toLowerCase());
+        if (d.type === 'note' && typeof d.data === 'string') return { id: d.data, relays: [], author: null };
+        if (d.type === 'nevent' && d.data && d.data.id) {
+          return { id: d.data.id, relays: d.data.relays || [], author: d.data.author || null };
+        }
+        if (d.type === 'naddr' && d.data && typeof d.data.kind === 'number' && d.data.pubkey) {
+          return {
+            address: { kind: d.data.kind, pubkey: d.data.pubkey, identifier: d.data.identifier || '' },
+            relays: d.data.relays || [], author: d.data.pubkey,
+          };
+        }
+      } catch (_) { /* a word that only looks like one; keep looking */ }
+    }
+    // Clients that address posts by raw 64-char hex id on an explicit post route or query
+    // (e.g. Nostr Protocol Forum's /thread/<hex>, Divine's /video/<hex>, /e/<hex>). Only
+    // explicit post paths are accepted so profile hexes (/p/<hex>) and unrelated hashes
+    // (commits, txids) are never mistaken for posts.
+    const hexMatch = s.match(/\/(?:e|note|notes|event|thread|post|video|v|status|comment)\/([0-9a-f]{64})(?:[/?#]|$)/i)
+      || s.match(/[?&](?:id|note|event|e|thread|post)=([0-9a-f]{64})(?:[&#]|$)/i);
+    if (hexMatch) return { id: hexMatch[1].toLowerCase(), relays: [], author: null };
+    return null;
+  }
+
   // The event, from its hints, the page's own read relays and its author's write relays
   // when the reference names one. via: ownRelays() and outboxOf(pubkey) resolve to
   // relay lists, get(relays, filter) to one event. Only an event whose id IS the one
-  // asked for is accepted: a relay is not obliged to honor the filter.
+  // asked for is accepted: a relay is not obliged to honor the filter. A reference by
+  // address takes the event with that kind, author and d tag (get returns the newest).
+  //
+  // AT ONCE, NOT IN TURN. The hints and the page's own relays are asked straight away, while
+  // the author's relay list is looked up; their relays are asked as soon as it lands, minus
+  // any already asked. By id, the first one found is the answer. By address, both answers
+  // are waited for and the newer version wins. Reply with Sidecar waited for the list and
+  // then for the slowest relay before showing anything.
   async function fetchEventRef(ref, via) {
+    const a = ref.address;
+    const filter = () => (a ? { kinds: [a.kind], authors: [a.pubkey], '#d': [a.identifier] } : { ids: [ref.id] });
+    const accept = (ev) => {
+      if (!ev) return false;
+      if (!a) return ev.id === ref.id;
+      const d = ((ev.tags || []).find((x) => x[0] === 'd') || [])[1] || '';
+      return ev.kind === a.kind && ev.pubkey === a.pubkey && d === a.identifier;
+    };
+    const asked = new Set();
+    const ask = (urls) => {
+      const fresh = [...new Set(urls || [])].filter((u) => u && !asked.has(u));
+      fresh.forEach((u) => asked.add(u));
+      if (!fresh.length) return Promise.resolve(null);
+      return Promise.resolve().then(() => via.get(fresh, filter())).then((ev) => (accept(ev) ? ev : null), () => null);
+    };
     const own = await Promise.resolve().then(via.ownRelays).catch(() => []);
-    let outbox = [];
-    if (ref.author) {
-      try { outbox = (await via.outboxOf(ref.author)) || []; } catch (_) {}
-    }
-    const relays = [...new Set([...(ref.relays || []), ...(own || []), ...outbox])];
-    if (!relays.length) return null;
-    const ev = await Promise.race([
-      Promise.resolve().then(() => via.get(relays, { ids: [ref.id] })).catch(() => null),
-      new Promise((res) => setTimeout(() => res(null), 8000)),
-    ]);
-    return ev && ev.id === ref.id ? ev : null;
+    const near = ask([...(ref.relays || []), ...(own || [])]);
+    const far = ref.author
+      ? Promise.resolve().then(() => via.outboxOf(ref.author)).catch(() => []).then(ask)
+      : Promise.resolve(null);
+    const found = a
+      ? Promise.all([near, far]).then((evs) => evs.filter(Boolean).sort((x, y) => y.created_at - x.created_at)[0] || null)
+      : new Promise((resolve) => {
+        let left = 2;
+        const one = (ev) => { if (ev) resolve(ev); else if (--left === 0) resolve(null); };
+        near.then(one); far.then(one);
+      });
+    return Promise.race([found, new Promise((res) => setTimeout(() => res(null), 8000))]);
   }
 
   // A reply's threading with its KIND chosen rather than inherited: kind 1 or kind 1111
   // answering anything, so a reader's handling of mixed threads can be tested. 0 (or no
   // choice) is the ordinary reply. authorOf(id) resolves to a note's author, for a
   // comment whose thread root the target names but does not carry the author of.
-  async function devReplyTags(target, selectedKind, selfPubkey, authorOf) {
-    if (!selectedKind) return target ? replyTags(target, selfPubkey) : null;
+  async function devReplyTags(target, selectedKind, selfPubkey, authorOf, hints) {
+    // The same relay-hint rules as replyTags, inline for the same reason.
+    const isHint = (url) => typeof url === 'string' && /^wss:\/\/[^\s"'<>\\]{1,200}$/i.test(url);
+    const relayHint = (pk) => (pk && hints && Object.prototype.hasOwnProperty.call(hints, pk) && isHint(hints[pk]) ? hints[pk] : '');
+    const keptHint = (url, pk) => (isHint(url) ? url : relayHint(pk));
+    const isPubkey = (pk) => /^[0-9a-f]{64}$/.test(pk || '');
+    if (!selectedKind) return target ? replyTags(target, selfPubkey, hints) : null;
     if (!target) {
       if (selectedKind === WEB_COMMENT_KIND) throw new Error(t('Reply to a note to create a kind 1111 comment.'));
       return null;
     }
-    const normal = replyTags(target, selfPubkey);
+    const normal = replyTags(target, selfPubkey, hints);
     if (selectedKind === normal.kind) return normal;
     const people = normal.tags.filter((t) => t[0] === 'p');
     if (selectedKind === WEB_COMMENT_KIND) {
@@ -3044,8 +4628,8 @@ window.SidecarCore = (function () {
       return { kind: WEB_COMMENT_KIND, tags: [
         // K is the root's kind: the event itself when it is the root (an article, a picture,
         // whatever Reply to any event loaded), and a note when it sits in a kind 1 thread.
-        ['E', rootId, rootTag?.[2] || '', rootAuthor], ['K', rootId === target.id ? String(target.kind) : '1'], ['P', rootAuthor],
-        ['e', target.id, '', target.pubkey], ['k', String(target.kind)], ...people,
+        ['E', rootId, keptHint(rootTag?.[2], rootAuthor), rootAuthor], ['K', rootId === target.id ? String(target.kind) : '1'], ['P', rootAuthor],
+        ['e', target.id, relayHint(target.pubkey), target.pubkey], ['k', String(target.kind)], ...people,
       ] };
     }
     // Intentionally nonstandard: useful for testing tolerant readers of mixed threads.
@@ -3055,8 +4639,10 @@ window.SidecarCore = (function () {
     if (rootAuthor && rootAuthor !== selfPubkey && !people.some((t) => t[1] === rootAuthor)) {
       people.push(['p', rootAuthor]);
     }
-    const tags = [['e', rootId, root?.[2] || '', 'root']];
-    if (rootId !== target.id) tags.push(['e', target.id, '', 'reply']);
+    const rootPk = rootId === target.id ? target.pubkey : rootAuthor;
+    const rootRelay = root ? keptHint(root[2], rootPk) : relayHint(rootPk);
+    const tags = [isPubkey(rootPk || '') ? ['e', rootId, rootRelay, 'root', rootPk] : ['e', rootId, rootRelay, 'root']];
+    if (rootId !== target.id) tags.push(['e', target.id, relayHint(target.pubkey), 'reply', target.pubkey]);
     return { kind: 1, tags: [...tags, ...people] };
   }
 
@@ -3135,6 +4721,78 @@ window.SidecarCore = (function () {
     cp.append(icon('copy'));
     cp.addEventListener('click', () => copyWithCheck(cp, url));
     rowEl.append(u, cp);
+    // Just uploaded from its row: the check says it landed, then the button is a copy button.
+    if (justUploaded.delete(url)) {
+      cp.innerHTML = '';
+      cp.append(icon('check'));
+      cp.classList.add('did');
+      rowEl.classList.add('just-uploaded');
+      setTimeout(() => {
+        cp.innerHTML = '';
+        cp.append(icon('copy'));
+        cp.classList.remove('did');
+        rowEl.classList.remove('just-uploaded');
+      }, 1400);
+    }
+    return rowEl;
+  }
+
+  // A staged picture's row in the drawer: its file name, cut at its end when long, and, where
+  // the page can upload it (`onUploadNow(m)`, a promise), an upload button in the slot the
+  // link rows keep their copy button, sending this one picture up now so its link can be
+  // copied before the post goes out. An icon, as the copy button is: words beside a file name
+  // in a 300px row would leave the name no room. The page repaints the strip when it lands,
+  // and the row becomes a link row like any other. Without the handler the row says it
+  // uploads at Post.
+  function stagedRow(m, onUploadNow, onMemeify) {
+    const rowEl = h('div', { className: 'compose-media-row is-staged' });
+    rowEl.dataset.localId = m.localId;
+    rowEl.dataset.name = m.name || '';
+    const name = h('span', { className: 'compose-media-url', textContent: m.name || '' });
+    if (m.name) name.title = m.name;
+    name.setAttribute('dir', 'auto');
+    let memeBtn = null;
+    if (onMemeify && isMemeableSlot(m)) {
+      const memeLabel = m.memed ? t('Edit meme text') : t('Memeify');
+      memeBtn = h('button', {
+        className: 'compose-media-meme' + (m.memed ? ' has-meme' : ''),
+        title: memeLabel,
+        type: 'button',
+      });
+      memeBtn.setAttribute('aria-label', memeLabel);
+      memeBtn.append(icon('type'));
+      memeBtn.addEventListener('click', () => {
+        if (memeBtn.disabled || uploadsNow.has(m.localId)) return;
+        onMemeify(m);
+      });
+    }
+    if (!onUploadNow) {
+      rowEl.append(name);
+      if (memeBtn) rowEl.append(memeBtn);
+      rowEl.append(h('span', { className: 'compose-media-when', textContent: t('Uploads when you post') }));
+    } else {
+      const label = t('Upload media now');
+      const btn = h('button', { className: 'compose-media-upload', title: label, type: 'button' });
+      btn.setAttribute('aria-label', label);
+      btn.append(icon('upload'));
+      btn.addEventListener('click', async () => {
+        if (btn.disabled) return;
+        paintStagedRow(rowEl, true);
+        try {
+          await onUploadNow(m);
+        } catch (_) {
+          // The page says what went wrong; the button is there to try again.
+        }
+        // Still here: it did not go up (or the page has not repainted yet).
+        paintStagedRow(rowEl, uploadsNow.has(m.localId));
+      });
+      rowEl.append(name);
+      if (memeBtn) rowEl.append(memeBtn);
+      rowEl.append(btn);
+    }
+    // Built while its upload is going (the strip repainted, or the list opened during Post's
+    // upload): busy from the start. paintUploadingNow clears it when the picture lands.
+    if (uploadsNow.has(m.localId)) paintStagedRow(rowEl, true);
     return rowEl;
   }
 
@@ -3158,12 +4816,18 @@ window.SidecarCore = (function () {
   let attachmentUrlsOpen = false;
   function buildAttachmentsLabel(count, ctl) {
     const c = ctl || {};
-    const urls = (c.urls || []).filter(Boolean);
+    // `items` are the picture slots in the strip's order, staged ones included; `urls` is
+    // the older form, links only.
+    const items = (c.items || (c.urls || []).map((url) => ({ url }))).filter((m) => m && (m.url || isStagedSlot(m)));
+    const urls = items;
     const list = h('div', { className: 'compose-media-drawer attach-group-list' });
-    for (const u of urls) list.append(buildUrlRow(u));
+    for (const m of items) list.append(m.url ? buildUrlRow(m.url) : stagedRow(m, c.onUploadNow, c.onMemeify));
     const toggle = h('button', { className: 'attach-group-toggle', type: 'button' });
+    const countEl = h('span');
+    const line = uploadLine(countEl, () => items, () => attachmentUrlsOpen, () => tn('{{count}} attachment', '{{count}} attachments', count));
     let links = null; // the list button in the actions, made below
     const paintOpen = () => {
+      line();
       list.classList.toggle('hidden', !attachmentUrlsOpen);
       toggle.classList.toggle('open', attachmentUrlsOpen);
       toggle.setAttribute('aria-expanded', attachmentUrlsOpen ? 'true' : 'false');
@@ -3173,7 +4837,7 @@ window.SidecarCore = (function () {
         links.setAttribute('aria-expanded', attachmentUrlsOpen ? 'true' : 'false');
       }
     };
-    toggle.append(icon('chevron-down'), h('span', { textContent: tn('{{count}} attachment', '{{count}} attachments', count) }));
+    toggle.append(icon('chevron-down'), countEl);
     toggle.addEventListener('click', () => { attachmentUrlsOpen = !attachmentUrlsOpen; paintOpen(); });
     const actions = h('span', { className: 'quote-block-actions' });
     // THE LINKS, IN THE OPEN. The label opens the list too, but it reads as a heading
@@ -3213,10 +4877,14 @@ window.SidecarCore = (function () {
     const offer = h('button', { className: 'compose-media-offer', type: 'button', textContent: t('Move the quote into the attachments') });
     offer.addEventListener('click', () => { if (opts && opts.onMoveQuote) opts.onMoveQuote(); });
     wrap.append(toggle, offer, drawer);
+    let shownMedia = [];
+    const line = uploadLine(label, () => shownMedia, () => !drawer.classList.contains('hidden'), () => tn('{{count}} attachment', '{{count}} attachments', shownMedia.length));
 
     function sync() {
       const media = (getMedia && getMedia()) || [];
-      const urls = media.filter((m) => m && m.url);
+      // A staged picture is an attachment too, with no link yet: its row offers to upload
+      // it now (stagedRow).
+      const urls = media.filter((m) => m && (m.url || isStagedSlot(m)));
       // With a quote in the strip the pictures carry their own label and list of links.
       if (!urls.length || media.some((m) => m && m.quote)) {
         wrap.classList.add('hidden');
@@ -3228,18 +4896,25 @@ window.SidecarCore = (function () {
       const trailing = opts && opts.getText ? takeTrailingQuote(opts.getText(), media).quotes : [];
       const quoted = trailing.length > 0 && !quoteMissed.has(trailing[0].quote);
       offer.classList.toggle('hidden', !quoted);
-      label.textContent = tn('{{count}} attachment, added to the end of your post', '{{count}} attachments, added to the end of your post', urls.length);
+      // The count alone on the line, which fits a 300px row in every language; where the
+      // attachments go is the line's tooltip and what a screen reader says, and Preview shows it.
+      shownMedia = urls;
+      line();
+      const where = tn('{{count}} attachment, added to the end of your post', '{{count}} attachments, added to the end of your post', urls.length);
+      toggle.title = where;
+      toggle.setAttribute('aria-label', where);
       // The rows only when the links changed: sync also runs on every keystroke, for the offer.
-      const shown = urls.map((m) => m.url).join('\n');
+      const shown = urls.map((m) => m.url || 'staged:' + m.localId + (m.memed ? ':m' : '') + (m.name ? ':' + m.name : '')).join('\n');
       if (shown === rowsFor) return;
       rowsFor = shown;
       drawer.innerHTML = '';
-      for (const m of urls) drawer.append(buildUrlRow(m.url));
+      for (const m of urls) drawer.append(m.url ? buildUrlRow(m.url) : stagedRow(m, opts && opts.onUploadNow, opts && opts.onMemeify));
     }
     let rowsFor = null;
     toggle.addEventListener('click', () => {
       drawer.classList.toggle('hidden');
       toggle.classList.toggle('open', !drawer.classList.contains('hidden'));
+      line();
     });
     sync();
     return { wrap, drawer, sync };
@@ -3267,7 +4942,10 @@ window.SidecarCore = (function () {
   // Fenced first, then inline, or ``` would match as an empty inline pair followed by a
   // stray backtick. Inline refuses newlines, so an unclosed backtick in prose cannot
   // swallow the rest of a note looking for its partner.
-  const PREVIEW_RE = /(https?:\/\/[^\s]+)|(?:nostr:)?(npub1[0-9a-z]{58}|nprofile1[0-9a-z]{50,}|note1[0-9a-z]{58}|nevent1[0-9a-z]{50,}|naddr1[0-9a-z]{50,})|(```[\s\S]*?```)|(`[^`\n]+`)/gi;
+  //
+  // BOLT11 invoices are appended as m[5] (never prepended) so m[1..4] keep their numbers
+  // across every branch, and so URLs, fenced code, and inline code still win leftmost.
+  const PREVIEW_RE = /(https?:\/\/[^\s]+)|(?:nostr:)?(npub1[0-9a-z]{58}|nprofile1[0-9a-z]{50,}|note1[0-9a-z]{58}|nevent1[0-9a-z]{50,}|naddr1[0-9a-z]{50,})|(```[\s\S]*?```)|(`[^`\n]+`)|(?:(?:lightning|nostr):)?((?:lnbc|lntb|lnbcrt)[0-9a-z]{50,})/gi;
 
   // The text inside a fence, without the fences and without the language tag authors put
   // on the opening line. The tag is dropped rather than shown: it is an instruction to a
@@ -3313,6 +4991,384 @@ window.SidecarCore = (function () {
 
     wrap.append(pre, copy);
     return wrap;
+  }
+
+  // ---- BOLT11 Lightning invoice decoder and preview card -------------------------
+  //
+  // Shared between the Send sheet (sidepanel.js) and the composer/note preview renderer
+  // here, so both validate BIP-173 bech32 checksums and read amount/description/expiry
+  // with one pure-JS decoder.
+
+  // Amount encoded in a BOLT11's human-readable part, in sats. Mirrors invoiceSats()
+  // in background.js — pure string math (no full decode). Returns null for an amountless
+  // invoice, which is a valid thing to be handed.
+  function bolt11Sats(bolt11) {
+    if (!bolt11) return null;
+    // The amount must be followed by a multiplier or the '1' separator. Without that
+    // anchor, an AMOUNTLESS invoice ("lnbc1p3x…") matches its own separator as the
+    // digits and reports 0 sats — i.e. it would claim "Sent 0 sats" for an invoice
+    // whose amount we don't actually know.
+    const m = /^ln(?:bc|tb|bcrt)(\d+)([munp])?1/i.exec(String(bolt11).replace(/^(?:lightning|nostr):/i, '').trim());
+    if (!m || !m[1]) return null;
+    const FACTOR = { m: 1e5, u: 1e2, n: 1e-1, p: 1e-4, '': 1e8 };
+    const sats = Math.round(Number(m[1]) * FACTOR[(m[2] || '').toLowerCase()]);
+    return sats > 0 ? sats : null;
+  }
+
+  // A BOLT11 read far enough to render a card or confirm a payment before it is made:
+  // the amount, the payee's description, and when it expires.
+  //
+  // The bech32 checksum is verified, so a truncated paste or false-positive regex match
+  // reads as "not an invoice" (null) rather than a card with bogus details. The signature
+  // is not verified here: the wallet checks it, and nothing it says changes the card.
+  //
+  // Returns null for anything that is not a well-formed invoice, or:
+  // { sats (null when amountless), timestamp, expiry, expiresAt (unix seconds),
+  //   description (null when absent), descriptionHash (true when only a hash is given) }
+  const BECH32_CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
+  function decodeBolt11(raw) {
+    const inv = String(raw || '').replace(/^(?:lightning|nostr):/i, '').trim().toLowerCase();
+    const sep = inv.lastIndexOf('1');
+    if (!/^ln(bc|tb|bcrt)/.test(inv) || sep < 4 || inv.length - sep < 8) return null;
+    const hrp = inv.slice(0, sep);
+    const words = [];
+    for (const c of inv.slice(sep + 1)) {
+      const v = BECH32_CHARSET.indexOf(c);
+      if (v === -1) return null;
+      words.push(v);
+    }
+    // BIP-173's checksum: the polymod over the expanded prefix and the data must be 1.
+    const GEN = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+    let chk = 1;
+    const step = (v) => {
+      const top = chk >>> 25;
+      chk = ((chk & 0x1ffffff) << 5) ^ v;
+      for (let i = 0; i < 5; i++) if ((top >>> i) & 1) chk ^= GEN[i];
+    };
+    for (const c of hrp) step(c.charCodeAt(0) >>> 5);
+    step(0);
+    for (const c of hrp) step(c.charCodeAt(0) & 31);
+    for (const w of words) step(w);
+    if (chk !== 1) return null;
+
+    // After the checksum: a 35-bit timestamp (7 words), tagged fields, and a 520-bit
+    // signature (104 words) at the end.
+    const data = words.slice(0, -6);
+    if (data.length < 7 + 104) return null;
+    const num = (ws) => ws.reduce((n, w) => n * 32 + w, 0);
+    const timestamp = num(data.slice(0, 7));
+    const fields = data.slice(7, data.length - 104);
+    let description = null;
+    let expiry = 3600; // BOLT11's default when the invoice carries no x field
+    let descriptionHash = false;
+    for (let i = 0; i < fields.length;) {
+      if (i + 3 > fields.length) return null;
+      const type = fields[i];
+      const len = fields[i + 1] * 32 + fields[i + 2];
+      const val = fields.slice(i + 3, i + 3 + len);
+      if (val.length < len) return null;
+      if (type === 13) description = bech32WordsToText(val);      // d
+      else if (type === 6) expiry = num(val);                     // x
+      else if (type === 23) descriptionHash = true;               // h
+      i += 3 + len;
+    }
+    return { sats: bolt11Sats(inv), timestamp, expiry, expiresAt: timestamp + expiry, description, descriptionHash };
+  }
+
+  // 5-bit words to UTF-8 text, dropping the padding bits at the end.
+  function bech32WordsToText(ws) {
+    const out = [];
+    let acc = 0;
+    let bits = 0;
+    for (const w of ws) {
+      acc = (acc << 5) | w;
+      bits += 5;
+      while (bits >= 8) {
+        bits -= 8;
+        out.push((acc >> bits) & 255);
+      }
+      acc &= (1 << bits) - 1;
+    }
+    return new TextDecoder('utf-8').decode(new Uint8Array(out));
+  }
+
+  // Extract valid, deduplicated BOLT11 invoices from note text using PREVIEW_RE so URLs,
+  // fenced code blocks, and inline code automatically take precedence over bare invoices.
+  function extractBolt11Invoices(text) {
+    if (!text || typeof text !== 'string') return [];
+    const re = new RegExp(PREVIEW_RE.source, PREVIEW_RE.flags);
+    const seen = new Set();
+    const out = [];
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      if (!m[5]) continue;
+      const inv = m[5];
+      const key = inv.toLowerCase();
+      if (seen.has(key)) continue;
+      const decoded = decodeBolt11(inv);
+      if (!decoded) continue;
+      seen.add(key);
+      out.push({ invoice: inv, raw: m[0], decoded });
+    }
+    return out;
+  }
+
+  // Remove valid BOLT11 invoice tokens from snippet text (leaving URLs, code blocks,
+  // inline code, and malformed lnbc... strings intact) so rows that render invoice cards
+  // underneath do not also show truncated bech32 noise in the text snippet.
+  function stripBolt11Invoices(text) {
+    if (!text || typeof text !== 'string') return '';
+    const re = new RegExp(PREVIEW_RE.source, PREVIEW_RE.flags);
+    return text.replace(re, (full, _u, _n, _cb, _ci, inv) => {
+      if (!inv) return full;
+      return decodeBolt11(inv) ? '' : full;
+    });
+  }
+
+  function fmtInvoiceExpiry(seconds) {
+    if (seconds < 60) return t('under a minute');
+    if (seconds < 3600) return t('{{count}} min', { count: Math.round(seconds / 60) });
+    if (seconds < 48 * 3600) return t('{{count}} h', { count: Math.round(seconds / 3600) });
+    return tn('{{count}} day', '{{count}} days', Math.round(seconds / 86400));
+  }
+
+  // Interactive Lightning invoice card: header (bolt + title + optional testnet badge +
+  // expiry/expired/paid badge), bold sat amount (or "Any amount"), optional decoded
+  // description, and Pay / Copy / inline QR actions. Falls back to raw inline text when
+  // BOLT11 checksum/structure decoding fails so note content is never dropped.
+  function lightningInvoiceEl(invoice, rawMatch, opts) {
+    const inv = String(invoice || '').trim();
+    const decoded = decodeBolt11(inv);
+    if (!decoded) {
+      return h('span', { className: 'ln-invalid', textContent: rawMatch != null ? rawMatch : inv });
+    }
+
+    const nowSecs = opts && typeof opts.now === 'number' ? opts.now : Math.floor(Date.now() / 1000);
+    const leftSecs = decoded.expiresAt - nowSecs;
+    const isExpired = leftSecs <= 0;
+    const lowerInv = inv.toLowerCase();
+    const netLabel = lowerInv.startsWith('lnbcrt') ? t('Regtest') : lowerInv.startsWith('lntb') ? t('Testnet') : '';
+    const onPay = opts && typeof opts.onPay === 'function' ? opts.onPay : null;
+    const wirePay = opts && typeof opts.wirePay === 'function' ? opts.wirePay : null;
+    const amountSlot = opts && opts.amountSlot ? opts.amountSlot : null;
+
+    const card = h('div', { className: 'ln-card' + (isExpired ? ' ln-expired' : '') });
+    card.dataset.invoice = inv;
+
+    // Header
+    const header = h('div', { className: 'ln-header' });
+    const bolt = icon('zap-filled');
+    bolt.classList.add('ln-bolt');
+    bolt.setAttribute('aria-hidden', 'true');
+    const titleKids = [bolt, h('span', { textContent: t('Lightning Invoice') })];
+    if (netLabel) {
+      titleKids.push(h('span', { className: 'ln-net-badge', textContent: netLabel }));
+    }
+    const title = h('div', { className: 'ln-title' }, titleKids);
+    header.append(title);
+
+    const badge = h('span', { className: 'ln-badge' });
+    if (isExpired) {
+      badge.classList.add('ln-badge--expired');
+      badge.textContent = t('Expired');
+    } else {
+      badge.classList.add('ln-badge--expiry');
+      badge.textContent = t('Expires in {{time}}', { time: fmtInvoiceExpiry(leftSecs) });
+    }
+    header.append(badge);
+    card.append(header);
+
+    // Amount
+    const fmtAmount = (n) => (I18N && typeof I18N.fmtNum === 'function' ? I18N.fmtNum(n) : n.toLocaleString());
+    const amountEl = h('div', {
+      className: 'ln-amount' + (isExpired ? ' ln-amount--expired' : ''),
+      textContent: decoded.sats != null
+        ? t('{{amount}} sats', { amount: fmtAmount(decoded.sats) })
+        : t('Any amount'),
+    });
+    card.append(amountEl);
+
+    // Description (when present)
+    if (decoded.description) {
+      card.append(h('div', { className: 'ln-description', textContent: decoded.description }));
+    }
+
+    // Optional amountless-invoice input slot (shown only while payable)
+    if (amountSlot && !isExpired) {
+      card.append(amountSlot);
+    }
+
+    // Actions: Pay | Copy | QR (primary CTA first, utility icon buttons grouped at end)
+    const actions = h('div', { className: 'ln-actions' });
+
+    const copyBtn = h('button', {
+      type: 'button',
+      className: 'ln-icon-btn',
+      title: t('Copy invoice'),
+      'aria-label': t('Copy invoice'),
+    });
+    copyBtn.append(icon('copy'));
+    copyBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!navigator.clipboard || !navigator.clipboard.writeText) return;
+      navigator.clipboard.writeText(inv).then(() => {
+        copyBtn.innerHTML = '';
+        copyBtn.append(icon('check'));
+        copyBtn.classList.add('ok');
+        setTimeout(() => {
+          if (!copyBtn.isConnected) return;
+          copyBtn.innerHTML = '';
+          copyBtn.append(icon('copy'));
+          copyBtn.classList.remove('ok');
+        }, 1200);
+      }, () => {});
+    });
+
+    const payBtn = h('button', { type: 'button', className: 'ln-pay-btn' });
+    const paintPayBtn = (state) => {
+      payBtn.innerHTML = '';
+      if (state === 'paying') {
+        payBtn.append(h('span', { className: 'ln-spinner', 'aria-hidden': 'true' }), document.createTextNode(' ' + t('Paying…')));
+      } else if (state === 'paid') {
+        payBtn.append(document.createTextNode('✓ ' + t('Paid')));
+      } else if (state === 'zapped') {
+        payBtn.append(document.createTextNode('✓ ' + t('Zapped')));
+      } else if (state === 'expired') {
+        const b = icon('zap-filled');
+        b.setAttribute('aria-hidden', 'true');
+        payBtn.append(b, document.createTextNode(' ' + t('Expired')));
+      } else {
+        const b = icon('zap-filled');
+        b.setAttribute('aria-hidden', 'true');
+        payBtn.append(b, document.createTextNode(' ' + t('Pay')));
+      }
+    };
+
+    const errEl = wirePay ? h('div', { className: 'ln-error' }) : null;
+    const fallbackEl = wirePay ? h('div', { className: 'ln-fallback hidden' }) : null;
+    const markSettled = (kind) => {
+      payBtn.disabled = true;
+      payBtn.classList.remove('primary', 'secondary');
+      payBtn.classList.add('ln-pay-btn--disabled');
+      payBtn.removeAttribute('aria-disabled');
+      paintPayBtn(kind);
+      badge.className = 'ln-badge ln-badge--paid';
+      badge.textContent = (kind === 'zapped' ? t('Zapped') : t('Paid')) + ' ✓';
+      if (!badge.isConnected) header.append(badge);
+      if (amountSlot) amountSlot.classList.add('hidden');
+      if (errEl) errEl.textContent = '';
+      if (fallbackEl) fallbackEl.classList.add('hidden');
+    };
+    const markPaid = () => markSettled('paid');
+    const markZapped = () => markSettled('zapped');
+    const markExpired = () => {
+      card.classList.add('ln-expired');
+      amountEl.classList.add('ln-amount--expired');
+      payBtn.disabled = true;
+      payBtn.classList.remove('primary', 'secondary');
+      payBtn.classList.add('ln-pay-btn--disabled');
+      payBtn.removeAttribute('aria-disabled');
+      paintPayBtn('expired');
+      badge.className = 'ln-badge ln-badge--expired';
+      badge.textContent = t('Expired');
+      if (!badge.isConnected) header.append(badge);
+      if (amountSlot) amountSlot.classList.add('hidden');
+      if (fallbackEl) fallbackEl.classList.add('hidden');
+    };
+    const setPaying = () => {
+      payBtn.disabled = true;
+      paintPayBtn('paying');
+    };
+    const setError = (msg) => {
+      if (errEl) errEl.textContent = msg || '';
+    };
+
+    if (isExpired) {
+      payBtn.classList.add('ln-pay-btn--disabled');
+      payBtn.disabled = true;
+      paintPayBtn('expired');
+    } else if (wirePay) {
+      paintPayBtn('ready');
+    } else if (onPay) {
+      paintPayBtn('ready');
+      let paying = false;
+      let paid = false;
+      payBtn.addEventListener('click', async (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (paying || paid) return;
+        paying = true;
+        setPaying();
+        try {
+          const res = await onPay(inv, decoded);
+          if (res && res.ok !== false && res.success !== false) {
+            paid = true;
+            markPaid();
+          } else {
+            payBtn.disabled = false;
+            paintPayBtn('ready');
+          }
+        } catch (_) {
+          payBtn.disabled = false;
+          paintPayBtn('ready');
+        } finally {
+          paying = false;
+        }
+      });
+    } else {
+      // Composer preview: render the same Pay pill readers will see, kept inert so you
+      // cannot accidentally pay your own draft before posting.
+      payBtn.classList.add('ln-pay-btn--preview');
+      payBtn.disabled = true;
+      payBtn.setAttribute('aria-disabled', 'true');
+      paintPayBtn('ready');
+    }
+
+    const qrBtn = h('button', {
+      type: 'button',
+      className: 'ln-icon-btn',
+      title: t('Show QR code'),
+      'aria-label': t('Show QR code'),
+      'aria-expanded': 'false',
+    });
+    qrBtn.append(icon('qr'));
+
+    actions.append(payBtn, copyBtn, qrBtn);
+    card.append(actions);
+    if (errEl) card.append(errEl);
+    if (fallbackEl) card.append(fallbackEl);
+
+    // Inline QR (toggled by QR button, rendered lazily on first open)
+    const qrInline = h('div', { className: 'ln-qr-inline hidden' });
+    const qrInner = h('div', { className: 'ln-qr-inner' });
+    const qrCanvas = h('canvas', { className: 'ln-qr-canvas', width: 192, height: 192 });
+    qrInner.append(qrCanvas);
+    qrInline.append(qrInner, h('p', { className: 'ln-qr-hint', textContent: t('Scan to pay') }));
+    card.append(qrInline);
+
+    let qrDrawn = false;
+    qrBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const open = qrInline.classList.toggle('hidden') === false;
+      qrBtn.classList.toggle('ln-icon-btn--active', open);
+      qrBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open && !qrDrawn) {
+        qrDrawn = true;
+        try {
+          if (window.SidecarQR && typeof window.SidecarQR.draw === 'function') {
+            window.SidecarQR.draw(qrCanvas, inv.toUpperCase(), 192, 'M');
+          }
+        } catch (_) {}
+      }
+    });
+
+    if (wirePay) {
+      wirePay({ card, payBtn, badge, header, errEl, fallbackEl, amountEl, decoded, invoice: inv, isExpired, markPaid, markZapped, markExpired, setPaying, setError, paintPayBtn });
+    }
+
+    return card;
   }
 
   // ---- polls, shared by both composers -------------------------------------------
@@ -3462,15 +5518,18 @@ window.SidecarCore = (function () {
   // A note set aside (shelveNoteDraft) is listed with the notes, as `shelved`, and picking
   // it brings it back into the note slot (unshelveNoteDraft) rather than opening it where it
   // sits: the note slot is the one every route, Expand included, knows how to open.
+  // The poll slot (pollSlotKey) is listed with the notes, as `poll`, and opens in the
+  // full-size composer's Poll tab.
   function otherDraftEntries(all, pubkey, currentKey) {
+    const pollKey = pollSlotKey(pubkey);
     return Object.keys(all || {})
       .filter((k) => k !== currentKey
-        && (k === pubkey || k.startsWith(pubkey + '|r:') || k.startsWith(pubkey + '|n:'))
+        && (k === pubkey || k === pollKey || k.startsWith(pubkey + '|r:') || k.startsWith(pubkey + '|n:'))
         && draftHasContent(all[k]))
       .map((k) => {
         const reply = k.startsWith(pubkey + '|r:');
         return {
-          key: k, draft: all[k], reply, shelved: k.startsWith(pubkey + '|n:'),
+          key: k, draft: all[k], reply, shelved: k.startsWith(pubkey + '|n:'), poll: k === pollKey,
           replyId: reply ? k.slice(k.indexOf('|r:') + 3) : null,
         };
       })
@@ -3484,17 +5543,31 @@ window.SidecarCore = (function () {
   // in a fresh note. Only a draft with something of its own in it is kept: one holding
   // nothing but an older quote is simply re-pointed (placeQuote), since there is nothing
   // in it to lose. Shelved notes sit beside the reply slots, under `pubkey|n:` and a time.
-  const SHELVED_NOTE_MAX = 20;
+  //
+  // THE SHELF IS NEVER TRIMMED. It used to keep the newest 20 and drop the rest without a
+  // word, which was rare while only a quote tap could set a note aside; with New draft it
+  // is something you do on purpose, and a note you set aside is one you meant to keep. The
+  // limit stops New draft instead (startNewNote), and Saved drafts shows how full the shelf
+  // is (buildShelfMeter). A quote tap or a draft read back from the relays still sets the
+  // note aside past it: refusing those would mean writing over the note.
+  const SHELVED_NOTE_MAX = 50;
+  // The share of the limit at which the meter starts warning.
+  const SHELF_WARN_AT = 0.8;
+  function shelfCount(all, pubkey) {
+    return Object.keys(all || {}).filter((k) => k.startsWith(pubkey + '|n:')).length;
+  }
   function draftHasWork(d) {
     return !!(d && ((d.text && d.text.trim()) || (d.media || []).some((m) => m && !m.quote)
       || (d.poll && d.poll.options && d.poll.options.some((o) => o && o.trim()))));
   }
-  // Moves the note slot's draft aside if it has content. Mutates `all`; returns the new
-  // key, or null when there was nothing to keep. A key already taken this millisecond
-  // (two taps at once) moves on rather than writing over it.
-  function shelveNoteDraft(all, pubkey, now) {
-    const d = all[pubkey];
-    if (!draftHasContent(d)) { delete all[pubkey]; return null; }
+  // Moves the note slot's draft aside if it has content (or the poll slot's, when `from`
+  // names it). Mutates `all`; returns the new key, or null when there was nothing to keep.
+  // A key already taken this millisecond (two taps at once) moves on rather than writing
+  // over it.
+  function shelveNoteDraft(all, pubkey, now, from) {
+    const slot = from || pubkey;
+    const d = all[slot];
+    if (!draftHasContent(d)) { delete all[slot]; return null; }
     let t0 = now;
     while (all[pubkey + '|n:' + t0]) t0++;
     const key = pubkey + '|n:' + t0;
@@ -3502,23 +5575,77 @@ window.SidecarCore = (function () {
     delete kept.expandRelays; // the tab's relay set for one post, not part of the note
     delete kept.replyTo;      // never set on the note slot; a note set aside stays a note
     all[key] = kept;
-    delete all[pubkey];
-    const shelf = Object.keys(all).filter((k) => k.startsWith(pubkey + '|n:'));
-    if (shelf.length > SHELVED_NOTE_MAX) {
-      shelf.sort((a, b) => (all[b].savedAt || 0) - (all[a].savedAt || 0))
-        .slice(SHELVED_NOTE_MAX).forEach((k) => delete all[k]);
-    }
+    delete all[slot];
     return key;
   }
+  // NEW DRAFT: the note in progress goes aside under Saved drafts and the note slot is left
+  // empty for the next one. Refused, with nothing changed, while the shelf is full; an
+  // empty note slot needs nothing set aside and is simply cleared. Mutates `all`; returns
+  // { key } (null when there was nothing to keep) or { refused: true }.
+  function startNewNote(all, pubkey, now) {
+    if (!draftHasContent(all[pubkey])) { delete all[pubkey]; return { key: null }; }
+    if (shelfCount(all, pubkey) >= SHELVED_NOTE_MAX) return { refused: true };
+    return { key: shelveNoteDraft(all, pubkey, now) };
+  }
+  // HOW FULL THE SHELF IS, at the top of Saved drafts in the panel and the full-size
+  // composer alike: a count and a bar, gold until it nears the limit, then a warning, then
+  // the reason New draft is refused. Nothing is drawn while no note is set aside.
+  function buildShelfMeter(count, max = SHELVED_NOTE_MAX) {
+    if (!count) return null;
+    const full = count >= max;
+    const warn = !full && count >= Math.ceil(max * SHELF_WARN_AT);
+    const label = t('Notes set aside: {{count}} of {{max}}', { count: I18N.fmtNum(count), max: I18N.fmtNum(max) });
+    const fill = h('span', { className: 'draft-shelf-fill' });
+    fill.style.width = Math.min(100, Math.round((count / max) * 100)) + '%';
+    const bar = h('div', { className: 'draft-shelf-bar', 'aria-label': label,
+      'aria-valuemin': '0', 'aria-valuemax': String(max), 'aria-valuenow': String(Math.min(count, max)) }, [fill]);
+    bar.setAttribute('role', 'meter');
+    const el = h('div', { className: 'draft-shelf' + (full ? ' is-full' : warn ? ' is-warn' : '') }, [
+      h('div', { className: 'draft-shelf-label', textContent: label, 'aria-hidden': 'true' }),
+      bar,
+    ]);
+    if (full || warn) {
+      el.append(h('p', { className: 'draft-shelf-warn',
+        textContent: full ? t('Saved drafts is full. Delete a note to start another.') : t('Almost full. Delete notes you no longer need.') }));
+    }
+    return el;
+  }
   // Picking a note set aside: whatever is in the note slot goes aside in its place, and
-  // the picked one becomes the note. Mutates `all`; false if the key is not a shelved note.
+  // the picked one becomes the note. A poll set aside goes back to the poll slot the same
+  // way, since a note never carries one. Mutates `all`; returns the slot it went to, or
+  // false if the key is not a shelved draft.
   function unshelveNoteDraft(all, pubkey, key, now) {
     if (typeof key !== 'string' || !key.startsWith(pubkey + '|n:') || !all[key]) return false;
     const picked = all[key];
+    const slot = picked.poll ? pollSlotKey(pubkey) : pubkey;
     delete all[key];
-    shelveNoteDraft(all, pubkey, now);
-    all[pubkey] = { ...picked, savedAt: now };
-    return true;
+    shelveNoteDraft(all, pubkey, now, slot);
+    all[slot] = { ...picked, savedAt: now };
+    return slot;
+  }
+
+  // ---- the poll's own draft ----
+  //
+  // A POLL IS NOT A NOTE WITH OPTIONS. The full-size composer's Poll tab keeps its draft in
+  // a slot of its own beside the note's, so moving between the two tabs never carries the
+  // words or the options across, and a note never has a poll to take off.
+  function pollSlotKey(pubkey) {
+    return pubkey + '|p';
+  }
+  // A note slot still holding a poll, from before the poll had its own: it moves to the
+  // poll slot, or aside under Saved drafts when that slot already has a poll in progress.
+  // Mutates `all`. Returns { moved: key }, { shelved: key }, or null when there was none.
+  function movePollOutOfNote(all, pubkey, now) {
+    const d = all && all[pubkey];
+    if (!d || !d.poll) return null;
+    const pollKey = pollSlotKey(pubkey);
+    if (draftHasContent(all[pollKey])) return { shelved: shelveNoteDraft(all, pubkey, now) };
+    const kept = { ...d, savedAt: now };
+    delete kept.expandRelays;
+    delete kept.replyTo;
+    all[pollKey] = kept;
+    delete all[pubkey];
+    return { moved: pollKey };
   }
   // THE ONE-LINE VIEW OF A DRAFT READS NOSTR REFERENCES AS A PERSON WOULD. A mention is
   // stored as nostr:npub1… or nostr:nprofile1…, 63 characters or more of bech32 that filled
@@ -3591,32 +5718,74 @@ window.SidecarCore = (function () {
     // A thread's draft (kept for dev/threads) is not listed: this build has no Thread tab to open it in.
     return out;
   }
+  // Every local draft waiting for this account across both encrypted stores: notes, polls,
+  // shelved notes, and replies (via otherDraftEntries with no active slot) plus any local
+  // article or recipe (via longformDraftItems). Shared by the FAB badge and tests so both
+  // agree with the Saved drafts list on what counts as a draft.
+  function countLocalDrafts(allDrafts, longformEntry, pubkey) {
+    if (!pubkey) return 0;
+    return otherDraftEntries(allDrafts, pubkey, null).length
+      + longformDraftItems(longformEntry, null).length;
+  }
   function buildLongformDraftList(items, opts) {
     if (!items.length) return '';
     const rows = items.map((it) => {
       const label = h('span', { className: 'saved-draft-label', textContent: it.label });
       const when = h('span', { className: 'saved-draft-when', textContent: it.current ? t('Open now') : (it.savedAt ? relTime(it.savedAt) : '') });
+      const meta = h('span', { className: 'saved-draft-meta' }, [when]);
+      const snipText = it.snippet || t('Untitled');
+      const snip = h('span', { className: 'saved-draft-snip', dir: 'auto', textContent: snipText });
       const open = h('button', { className: 'saved-draft-open', type: 'button' }, [
-        h('span', { className: 'saved-draft-top' }, [label, h('span', { className: 'saved-draft-meta' }, [when])]),
-        h('span', { className: 'saved-draft-snip', dir: 'auto', textContent: it.snippet || t('Untitled') }),
+        h('span', { className: 'saved-draft-top' }, [label, meta]),
+        snip,
       ]);
-      open.addEventListener('click', () => opts.onOpen(it.kind));
       const row = h('div', { className: 'saved-draft' + (it.current ? ' saved-draft-current' : '') }, [open]);
       // The one on screen only where the caller clears the form as it deletes (opts.discard):
       // otherwise the form's next save would write it straight back.
       const discard = it.current && opts.discard;
-      if ((!it.current || discard) && opts.onDelete) {
-        // Two taps, as the note rows ask: the first says what the second does.
+      const canDelete = (!it.current || discard) && !!opts.onDelete;
+      // THE SAME TWO TAPS AS THE NOTE ROWS ABOVE, so the one list asks one way: the first
+      // turns the row into the question, the second, on the trash or anywhere on the row,
+      // deletes, and the question goes back on its own after a few seconds.
+      let timer = null;
+      const settle = () => {
+        clearTimeout(timer);
+        row.classList.remove('confirming', 'deleting');
+        row.removeAttribute('aria-busy');
+        label.textContent = it.label;
+        meta.classList.remove('hidden');
+        snip.textContent = snipText;
+      };
+      const confirmDelete = () => {
+        row.classList.add('confirming');
+        label.textContent = discard ? t('Discard this draft?') : t('Delete this draft?');
+        meta.classList.add('hidden');
+        snip.textContent = discard ? t('Tap again to discard') : t('Tap again to delete');
+        timer = setTimeout(settle, 4000);
+      };
+      // The row says so as the second tap lands, its buttons off so a third cannot delete
+      // twice. A caller that declines, or fails, leaves the row as it was.
+      const remove = async () => {
+        clearTimeout(timer);
+        const buttons = row.querySelectorAll('button');
+        buttons.forEach((b) => { b.disabled = true; });
+        row.classList.remove('confirming');
+        row.classList.add('deleting');
+        row.setAttribute('aria-busy', 'true');
+        label.textContent = discard ? t('Discarding…') : t('Deleting…');
+        meta.classList.add('hidden');
+        snip.textContent = snipText;
+        try { await opts.onDelete(it.kind); } catch (_) {}
+        if (row.isConnected) { settle(); buttons.forEach((b) => { b.disabled = false; }); }
+      };
+      open.addEventListener('click', () => {
+        if (canDelete && row.classList.contains('confirming')) remove();
+        else opts.onOpen(it.kind);
+      });
+      if (canDelete) {
         const trash = h('button', { className: 'saved-draft-x', type: 'button', title: discard ? t('Discard draft') : t('Delete draft') }, [icon('trash')]);
         trash.setAttribute('aria-label', trash.title);
-        trash.addEventListener('click', () => {
-          if (!row.classList.contains('confirming')) {
-            row.classList.add('confirming');
-            label.textContent = discard ? t('Tap again to discard') : t('Tap again to delete');
-            return;
-          }
-          opts.onDelete(it.kind);
-        });
+        trash.addEventListener('click', () => { if (row.classList.contains('confirming')) remove(); else confirmDelete(); });
         row.append(trash);
       }
       return row;
@@ -3629,6 +5798,9 @@ window.SidecarCore = (function () {
 
   function buildSavedDraftList(d) {
     const list = h('div', { className: 'saved-drafts' });
+    // THE DRAFTS IN THIS BROWSER, named as such over the local list, so it reads as the
+    // pair of the "On your relays" part below it rather than as every draft there is.
+    if (d.localHeading) list.append(h('h4', { className: 'relay-drafts-title saved-drafts-here', textContent: t('In this browser') }));
     d.entries.forEach((entry) => {
       const label = h('span', { className: 'saved-draft-label', textContent: draftKindLabel(entry, null) });
       const whenText = () => (entry.current ? (entry.openLabel != null ? entry.openLabel : t('Open now'))
@@ -3639,10 +5811,15 @@ window.SidecarCore = (function () {
       // heights from the title and each other.
       const meta = h('span', { className: 'saved-draft-meta' });
       const top = h('span', { className: 'saved-draft-top' }, [label, meta]);
-      // The mark: this one has a copy on the account's private relays.
+      // The mark: this one has a copy on the account's private relays. EDITED SINCE, it
+      // says so: the copy there is the older text until it is saved again, and the plain
+      // mark read as though the two were the same. Known from the sum taken at the save
+      // (draftSum); a copy saved before sums were kept has none and reads as saved.
       if (entry.relayItem || (entry.draft.relay && entry.draft.relay.d)) {
-        const mark = h('span', { className: 'saved-draft-mark',
-          title: entry.relayItem ? t('On your relays') : t('Saved to your relays') });
+        const ptr = entry.draft.relay;
+        const stale = !entry.relayItem && !!(ptr && ptr.sum) && draftSum(entry.draft) !== ptr.sum;
+        const mark = h('span', { className: 'saved-draft-mark' + (stale ? ' is-stale' : ''),
+          title: entry.relayItem ? t('On your relays') : stale ? t('Changed since you saved it to your relays') : t('Saved to your relays') });
         mark.setAttribute('aria-label', mark.title);
         mark.append(icon('cloud'));
         meta.append(mark);
@@ -3888,7 +6065,13 @@ window.SidecarCore = (function () {
     const author = (HEX64_RE.test(parent[4] || '') && parent[4]) || (people[0] && people[0][1]) || '';
     if (!author) return null;
     const out = { id: parent[1], pubkey: author, kind: 1, tags: people.filter((p) => p[1] !== author), content: '' };
-    if (root[1] !== parent[1]) out.tags.unshift(['e', root[1], '', 'root']);
+    // The root as the draft named it, relay and author included, so a continued reply
+    // threads exactly as the first one would have.
+    if (root[1] !== parent[1]) {
+      const r = ['e', root[1], typeof root[2] === 'string' ? root[2] : '', 'root'];
+      if (HEX64_RE.test(root[4] || '')) r.push(root[4]);
+      out.tags.unshift(r);
+    }
     return out;
   }
 
@@ -3966,7 +6149,7 @@ window.SidecarCore = (function () {
     const d = draft || {};
     const src = JSON.stringify([
       String(d.text || '').trim(),
-      (d.media || []).map((m) => (m && (m.url || m.quote || '')) + '|' + ((m && m.alt) || '')),
+      (d.media || []).map((m) => (m && (m.url || m.quote || (m.localId ? 'local:' + m.localId + (m.memeRev ? ':m' + m.memeRev : '') : ''))) + '|' + ((m && m.alt) || '')),
       (d.replyTo && d.replyTo.id) || '',
     ]);
     let hsh = 0x811c9dc5;
@@ -4158,6 +6341,15 @@ window.SidecarCore = (function () {
     unreachable: () => t('Couldn’t reach your relays.'),
     unreadable: () => t('Your private relay list could not be read.'),
   };
+  // Where installRelayDrafts keeps the drafts whose relay copy is waiting to be blanked:
+  // one key in a storage area the page hands in (chrome.storage.local in the extension).
+  const RELAY_GONE_KEY = 'sidecar_relay_drafts_gone';
+  function relayGoneStore(area) {
+    return {
+      get: async () => { try { const g = (await area.get(RELAY_GONE_KEY))[RELAY_GONE_KEY]; return g && typeof g === 'object' ? g : {}; } catch (_) { return {}; } },
+      set: async (g) => { try { await area.set({ [RELAY_GONE_KEY]: g }); } catch (_) {} },
+    };
+  }
   function installRelayDrafts(io) {
     const known = new Map();    // pubkey -> private relays, once read
     const listed = new Map();   // pubkey -> the last list read back
@@ -4284,6 +6476,10 @@ window.SidecarCore = (function () {
       let settings = {};
       try { settings = (await io.call({ type: 'SIDECAR_GET_SETTINGS' })) || {}; } catch (_) {}
       const at = Math.max(nowSecs(), prior && prior.at ? prior.at + 1 : 0);
+      // FAILS CLOSED. A staged picture has no URL another device could open, and a draft
+      // saved without it would come back elsewhere missing the picture. saveEntry uploads
+      // them first; this is the guard for any other route here.
+      if (hasStaged(draft && draft.media)) throw new Error(t('Upload the pictures before saving this draft to your relays.'));
       const inner = draftToEvent(draft, {
         selfPubkey: pubkey, NT: io.NT, now: at,
         clientTag: settings.showClientTag !== false, videoImeta: settings.videoImeta,
@@ -4304,6 +6500,39 @@ window.SidecarCore = (function () {
     // A draft that was READ from the account's relays (ptr.wide) is blanked on the same wider
     // set it was read from, since another client may be holding it on a write relay; one this
     // composer saved goes back only to the private relays it was sent to.
+    // POSTED OR DELETED, ITS RELAY COPY NOT YET BLANKED. A copy that could not be blanked
+    // (the relays unreachable just then) came back in "On your relays" as though it had
+    // never gone out, one tap from posting it twice. Each one is written down BEFORE the
+    // blank is tried (the page may close first: a tab that has just posted), struck off
+    // when the blank lands, hidden from the list while it is waiting, and tried again
+    // whenever the list is read. Only the d and its time are kept, which the relays
+    // already show; a copy saved again after it (by another app, later) is shown again.
+    // Kept where the page says (io.goneStore, relayGoneStore over the extension's local
+    // storage), so a tab that posts and closes leaves it for the panel to finish; in memory
+    // for a page that gives none.
+    const GONE_MAX = 200;
+    let goneMem = {};
+    const goneStore = io.goneStore || { get: async () => goneMem, set: async (g) => { goneMem = g; } };
+    async function markGone(pubkey, ptr) {
+      const g = await goneStore.get();
+      const list = (Array.isArray(g[pubkey]) ? g[pubkey] : []).filter((x) => x && x.d !== ptr.d);
+      list.push({ d: ptr.d, k: ptr.k || 1, at: ptr.at || 0, ...(ptr.wide ? { wide: true } : {}), gone: nowSecs() });
+      // The oldest go first past the cap, and any older than a relay keeps a draft for.
+      g[pubkey] = list.filter((x) => nowSecs() - (x.gone || 0) < RELAY_DRAFT_TTL_SECS).slice(-GONE_MAX);
+      await goneStore.set(g);
+    }
+    async function unmarkGone(pubkey, d) {
+      const g = await goneStore.get();
+      if (!Array.isArray(g[pubkey])) return;
+      g[pubkey] = g[pubkey].filter((x) => x && x.d !== d);
+      if (!g[pubkey].length) delete g[pubkey];
+      await goneStore.set(g);
+    }
+    async function goneFor(pubkey) {
+      const g = await goneStore.get();
+      return Array.isArray(g[pubkey]) ? g[pubkey] : [];
+    }
+
     async function blank(pubkey, ptr) {
       if (!ptr || !ptr.d) return false;
       let targets;
@@ -4326,12 +6555,20 @@ window.SidecarCore = (function () {
     // A local draft is gone, posted or deleted: its relay copy goes too. Best effort, and
     // never in the way: a draft that was never saved there costs nothing, and one that
     // cannot be blanked is a quiet word, not an error on top of a post that went out.
-    function forget(pubkey, removed) {
-      if (!removed || !removed.relay || !removed.relay.d) return Promise.resolve(false);
-      return blank(pubkey, removed.relay).catch(() => {
+    // Written down first (markGone), so a copy whose blank never lands stays hidden and is
+    // tried again from the list.
+    async function forget(pubkey, removed) {
+      if (!removed || !removed.relay || !removed.relay.d) return false;
+      const ptr = removed.relay;
+      await markGone(pubkey, ptr);
+      try {
+        await blank(pubkey, ptr);
+        await unmarkGone(pubkey, ptr.d);
+        return true;
+      } catch (_) {
         try { if (io.warn) io.warn(t('The copy on your relays could not be removed.')); } catch (_) {}
         return false;
-      });
+      }
     }
 
     // Every kind 31234 of the account's on each relay, a page at a time, newest first.
@@ -4385,7 +6622,20 @@ window.SidecarCore = (function () {
       const { live, otherKinds, otherKindCounts } = liveRelayDrafts(events, pubkey, nowSecs());
       const opened = await openRelayDrafts(live, (c) => decrypt(pubkey, c), pubkey);
       // Marked as read from the account's relays, so it is blanked there too (see blank).
-      const items = opened.items.map((it) => ({ ...it, wide: true }));
+      // Not the ones already posted or deleted here whose blank has not landed (markGone):
+      // those are tried again, quietly, and kept out of sight while they wait. A copy
+      // saved after it went (at is newer) is somebody's newer draft, and is shown.
+      const gone = await goneFor(pubkey);
+      const waiting = new Map(gone.map((x) => [x.d, x]));
+      const held = (it) => { const w = waiting.get(it.d); return !!w && (it.at || 0) <= Math.max(w.at || 0, w.gone || 0); };
+      const items = opened.items.map((it) => ({ ...it, wide: true })).filter((it) => !held(it));
+      for (const w of gone) {
+        const live = opened.items.find((it) => it.d === w.d);
+        // Still there as it was: blanked again. Gone already, or saved again since (a newer
+        // draft under the same d, shown above): nothing left to do, and it is struck off.
+        if (live && held(live)) blank(pubkey, w).then(() => unmarkGone(pubkey, w.d)).catch(() => {});
+        else unmarkGone(pubkey, w.d).catch(() => {});
+      }
       const unopenable = opened.unopenable;
       const out = { status: 'ok', relays, items, otherKinds, otherKindCounts, unopenable };
       listed.set(pubkey, out);
@@ -4396,8 +6646,31 @@ window.SidecarCore = (function () {
     const writeStore = (all) => io.call({ type: 'SIDECAR_SECRET_SET', store: 'drafts', value: all });
 
     // Save a listed draft and remember where it went, on the slot it came from.
+    //
+    // A DRAFT WITH STAGED PICTURES UPLOADS THEM FIRST, as the account it is saved for: the
+    // copy on the relays is read on other devices, where this browser's pictures are not.
+    // What went up is written back onto the slot here even when a later one fails, so a
+    // retry, or Post, does not send it again (finalizeStaged).
     async function saveEntry(pubkey, entry) {
-      const ptr = await save(pubkey, entry.draft, entry.draft.relay);
+      let draft = entry.draft;
+      if (hasStaged(draft && draft.media)) {
+        if (!io.finalizeMedia) throw new Error(t('Upload the pictures before saving this draft to your relays.'));
+        const media = draft.media.map((m) => (m ? { ...m } : m));
+        const ids = media.map((m) => (isStagedSlot(m) ? m.localId : null));
+        try {
+          await io.finalizeMedia(pubkey, media);
+        } finally {
+          if (media.some((m, i) => ids[i] && m && m.url)) {
+            const now = await readStore();
+            if (now[entry.key] && Array.isArray(now[entry.key].media)) {
+              now[entry.key] = { ...now[entry.key], media: mergeUploaded(now[entry.key].media, ids, media) };
+              await writeStore(now);
+            }
+          }
+        }
+        draft = { ...draft, media };
+      }
+      const ptr = await save(pubkey, draft, draft.relay);
       const all = await readStore();
       if (all[entry.key]) {
         all[entry.key] = { ...all[entry.key], relay: ptr };
@@ -4622,6 +6895,8 @@ window.SidecarCore = (function () {
 
     async function saveEntry(entry) {
       try {
+        // Said, because it takes as long as the uploads do and nothing else on screen moves.
+        if (hasStaged(entry && entry.draft && entry.draft.media)) d.notify(t('Uploading the pictures first, so other devices can see them.'), 'info');
         await d.relays.saveEntry(d.pubkey, entry);
         d.notify(t('Saved to your relays.'), 'success');
         d.onChanged();
@@ -4840,13 +7115,18 @@ window.SidecarCore = (function () {
         textContent: t('Some clients cannot show polls. On those, this will not appear at all.'),
       });
 
-      const remove = h('button', { className: 'poll-remove' });
-      remove.append(icon('trash'), h('span', { textContent: t('Remove poll') }));
-      remove.addEventListener('click', () => {
-        d.setPoll(null);
-        paintPoll();
-        d.changed();
-      });
+      // Not in the full-size composer, where the poll is a tab with its own draft: the
+      // way out of a poll there is the Note tab (d.removable false).
+      let remove = null;
+      if (d.removable !== false) {
+        remove = h('button', { className: 'poll-remove' });
+        remove.append(icon('trash'), h('span', { textContent: t('Remove poll') }));
+        remove.addEventListener('click', () => {
+          d.setPoll(null);
+          paintPoll();
+          d.changed();
+        });
+      }
 
       pollWrap.append(
         list,
@@ -4859,7 +7139,7 @@ window.SidecarCore = (function () {
         endsNote,
         h('div', { className: 'poll-editor-sep' }),
         clientWarn,
-        remove
+        ...(remove ? [remove] : [])
       );
     }
 
@@ -5576,11 +7856,19 @@ window.SidecarCore = (function () {
     const embeds = [];
     let last = 0;
     let skipLead = false; // see pushBlock in renderNoteText
+    let leadOwner = null;
     let m;
     PREVIEW_RE.lastIndex = 0;
     const flushText = (s) => {
       if (!s) return;
-      if (skipLead) { s = s.replace(/^\s+/, ''); skipLead = false; if (!s) return; }
+      if (skipLead) {
+        const trimmed = s.match(/^\s+/);
+        if (trimmed && leadOwner) leadOwner._trimmedLead = trimmed[0];
+        s = s.replace(/^\s+/, '');
+        skipLead = false;
+        leadOwner = null;
+        if (!s) return;
+      }
       container.append(document.createTextNode(s));
     };
     // Same pre-wrap blank-line problem as renderNoteText, for this pane's own
@@ -5588,8 +7876,10 @@ window.SidecarCore = (function () {
     const pushBlock = (el) => {
       const tail = container.lastChild;
       if (tail && tail.nodeType === Node.TEXT_NODE) tail.textContent = tail.textContent.replace(/\s+$/, '');
+      else if (tail && tail._trimmedLead) tail._trimmedLead = '';
       container.append(el);
       skipLead = true;
+      leadOwner = el;
     };
     while ((m = PREVIEW_RE.exec(text)) !== null) {
       if (m.index > last) flushText(text.slice(last, m.index));
@@ -5599,7 +7889,15 @@ window.SidecarCore = (function () {
           const im = document.createElement('img');
           im.className = 'note-media';
           im.referrerPolicy = 'no-referrer';
-          im.src = url;
+          // A STAGED PICTURE (previewNoteContent) has no URL yet: drawn from this browser's
+          // store, or said to be missing, never fetched.
+          const stagedId = stagedIdFromPreviewUrl(url);
+          if (stagedId) {
+            stagedSrc(stagedId).then((src) => {
+              if (src) { im.src = src; return; }
+              im.replaceWith(h('p', { className: 'hint staged-missing', textContent: STAGED_MISSING_THUMB() }));
+            });
+          } else im.src = url;
           pushBlock(im);
         } else if (VID_EXT.test(url)) {
           const v = document.createElement('video');
@@ -5644,6 +7942,10 @@ window.SidecarCore = (function () {
         pushBlock(codeBlockEl(m[3]));
       } else if (m[4]) {
         container.append(codeInlineEl(m[4]));
+      } else if (m[5]) {
+        const card = lightningInvoiceEl(m[5], m[0]);
+        if (card.classList.contains('ln-card')) pushBlock(card);
+        else container.append(card);
       }
       last = PREVIEW_RE.lastIndex;
     }
@@ -5912,7 +8214,14 @@ window.SidecarCore = (function () {
 
   function renderLinkCard(container, url, meta) {
     container.classList.remove('loading');
-    if (!meta) { container.remove(); return; }
+    if (!meta) {
+      if (container._trimmedLead && container.nextSibling) {
+        container.replaceWith(document.createTextNode(container._trimmedLead));
+      } else {
+        container.remove();
+      }
+      return;
+    }
     container.innerHTML = '';
     const body = h('div', { className: 'link-card-body' });
     if (meta.site) body.append(h('div', { className: 'link-card-site', textContent: decodeHtml(meta.site) }));
@@ -6034,6 +8343,28 @@ window.SidecarCore = (function () {
     njump: { label: 'njump', url: (ne) => 'https://njump.me/' + ne, profile: (np) => 'https://njump.me/' + np },
   };
   const DEFAULT_CLIENT = 'jumble';
+
+  // AN ARTICLE HAS ITS OWN ROUTE in some clients. Every client here draws a long-form
+  // article given its naddr, but these five answer one on their note route with an error
+  // page ("You're lost!", "Unknown type naddr", "Note not found", "Invalid note link"),
+  // and Primal keeps articles under /a/. Each was read out of the client's own links and
+  // loaded logged out with a real article. The rest take an naddr where they take a note.
+  const ARTICLE_ROUTES = {
+    primal: (na) => 'https://primal.net/a/' + na,
+    yakihonne: (na) => 'https://yakihonne.com/article/' + na,
+    nostrudel: (na) => 'https://nostrudel.ninja/#/articles/' + na,
+    zapcooking: (na) => 'https://zap.cooking/r/' + na,
+    noornote: (na) => 'https://noornote.app/article/' + na,
+    razr: (na) => 'https://razr.social/a/' + na,
+  };
+  // So url() takes either kind of address and sends each where the client reads it, and
+  // no caller has to know which clients split the two.
+  const isNaddr = (entity) => /^naddr1[02-9ac-hj-np-z]+$/.test(String(entity || ''));
+  for (const [key, article] of Object.entries(ARTICLE_ROUTES)) {
+    const note = VIEW_CLIENTS[key].url;
+    VIEW_CLIENTS[key].article = article;
+    VIEW_CLIENTS[key].url = (ref) => (isNaddr(ref) ? article(ref) : note(ref));
+  }
 
   // ---- a client of the user's own -----------------------------------------------------
   //
@@ -6222,7 +8553,10 @@ window.SidecarCore = (function () {
       ...(secs ? [ringWrap] : []),
       h('div', { className: 'actions' }, [now, cancel])
     );
-    if (!secs) return { stop };
+    // What the confirm button says while onFire runs: "Posting…", or that the pictures are
+    // going up first.
+    const setStatus = (text) => { now.textContent = text; };
+    if (!secs) return { stop, setStatus };
 
     const fill = ring.querySelector('.ring-fill');
     timer = setInterval(() => {
@@ -6232,7 +8566,7 @@ window.SidecarCore = (function () {
       if (remaining <= 0) fire();
     }, 1000);
 
-    return { stop };
+    return { stop, setStatus };
   }
 
   // The strike dice, dealt wherever they are needed. The limits are tight on
@@ -6259,13 +8593,16 @@ window.SidecarCore = (function () {
     // glyph itself, because re-rendering the same balance should land differently.
     glyphs.forEach((ch, i) => {
       const { delay, duration } = glyphBeat(i, glyphs.length);
-      el.append(h('span', {
+      const glyph = h('span', {
         className: 'bal-glyph' + (/[0-9]/.test(ch) ? '' : ' bal-sep')
           + (i % 2 ? ' bal-alt' : '') + (strike(i) ? ' bal-in' : ''),
         textContent: ch,
         style: `--i:${i};--n:${glyphs.length};--strike-delay:${delay}ms;--strike-dur:${duration}ms`
           + ';' + ironDiceStyle(),
-      }));
+      });
+      // Decorative reflections read this without adding duplicate spoken text.
+      glyph.setAttribute('data-glyph', ch);
+      el.append(glyph);
     });
   }
 
@@ -6432,7 +8769,7 @@ window.SidecarCore = (function () {
     const d = draft || {};
     const poll = d.poll ? (d.poll.options || []).map((o) => String(o || '').trim()) : null;
     const shape = JSON.stringify([
-      pubkey || '', String(d.text || '').trim(), (d.media || []).map((m) => m && (m.url || m.quote)),
+      pubkey || '', String(d.text || '').trim(), (d.media || []).map((m) => m && (m.url || m.quote || (m.localId ? 'local:' + m.localId + (m.memeRev ? ':m' + m.memeRev : '') : ''))),
       (replyTo && replyTo.id) || '', poll,
     ]);
     return sha256Hex(new TextEncoder().encode(shape));
@@ -6596,13 +8933,270 @@ window.SidecarCore = (function () {
     ]);
   }
 
+  const CHECK_CAP_MS = 6000;
+
+  // Ask each relay directly whether it actually serves the event we just sent it.
+  //
+  // WHY ONE SUBSCRIPTION PER RELAY. SimplePool.subscribeMany(allRelays, …) drops duplicate
+  // event ids across relays, so if relay A answers first, relay B's EVENT is discarded and
+  // we can never tell whether B kept the note or silently dropped it after returning OK.
+  //
+  // WHY `oneose` WAITS A MICROTASK. In nostr-tools' SimplePool, handleClose calls handleEose
+  // synchronously right before params.onclose([reason]) — so a connection error or CLOSED
+  // refusal triggers oneose first. Letting onclose run before settling "missing", and setting
+  // maxWait above capMs so nostr-tools never synthesizes an EOSE before our own timeout fires,
+  // keeps all four answers distinct: serving, missing (EOSE with no event), failed (refused /
+  // could not reach), and timeout.
+  function checkPublishedEvent({ pool, subscribe, relays, id, params, capMs = CHECK_CAP_MS, normalize = (u) => u }) {
+    const targets = [...new Set((relays || []).map((u) => { try { return normalize(u); } catch (_) { return u; } }).filter(Boolean))];
+    if (!targets.length || !id) {
+      return Promise.resolve({ serving: [], missing: [], failed: [], total: 0 });
+    }
+    const openSub = subscribe || ((url, filter, p) => pool.subscribeMany([url], filter, Object.assign({}, params, p)));
+    const filter = { ids: [id], limit: 1 };
+
+    const checkOne = (url) => new Promise((resolve) => {
+      let settled = false;
+      let sub = null;
+      let closingSelf = false;
+      let timer = null;
+      const closeSub = () => {
+        if (!sub || closingSelf) return;
+        closingSelf = true;
+        try { sub.close('checked'); } catch (_) {}
+      };
+      const done = (outcome) => {
+        if (settled) return;
+        settled = true;
+        if (timer) clearTimeout(timer);
+        closeSub();
+        resolve(outcome);
+      };
+      timer = setTimeout(() => done({ status: 'failed', url, code: 'timeout', text: '' }), capMs);
+      try {
+        sub = openSub(url, filter, {
+          maxWait: capMs + 2000,
+          onevent: (ev) => {
+            if (ev && ev.id === id) done({ status: 'serving', url });
+          },
+          oneose: () => {
+            Promise.resolve().then(() => {
+              if (!settled) done({ status: 'missing', url });
+            });
+          },
+          onclose: (reasons) => {
+            if (settled || closingSelf) return;
+            const raw = Array.isArray(reasons) ? (reasons[0] || '') : (reasons || '');
+            const reason = String(raw);
+            if (!reason || reason === 'checked' || reason === 'closed automatically on eose') {
+              done({ status: 'missing', url });
+              return;
+            }
+            const parsed = publishRefusal({ status: 'fulfilled', value: reason });
+            done({ status: 'failed', url, code: parsed.code, text: parsed.text });
+          },
+        });
+        if (settled) closeSub();
+      } catch (err) {
+        const parsed = publishRefusal({ status: 'rejected', reason: err });
+        done({ status: 'failed', url, code: parsed.code, text: parsed.text });
+      }
+    });
+
+    return Promise.all(targets.map(checkOne)).then((results) => {
+      const serving = [];
+      const missing = [];
+      const failed = [];
+      for (const r of results) {
+        if (r.status === 'serving') serving.push(r.url);
+        else if (r.status === 'missing') missing.push(r.url);
+        else failed.push({ url: r.url, code: r.code, text: r.text || '' });
+      }
+      return { serving, missing, failed, total: targets.length };
+    });
+  }
+
+  // The read-back result, shared by the tab's receipt and the panel's banner: an open
+  // details element with "Found on X of Y relays." and one scannable row per relay.
+  function relayCheckNode(result) {
+    const serving = (result && result.serving) || [];
+    const missing = (result && result.missing) || [];
+    const failed = (result && result.failed) || [];
+    const total = (result && result.total) || (serving.length + missing.length + failed.length);
+    const hostOf = (u) => { try { return new URL(u).host; } catch (_) { return String(u).replace(/^wss?:\/\//, '').replace(/\/$/, ''); } };
+    const failedLabel = (code) => {
+      if (code === 'timeout') return t('Timed out');
+      if (code === 'payment') return t('Payment required');
+      if (code === 'auth') return t('Sign-in required');
+      if (code === 'rate') return t('Rate-limited');
+      if (code === 'refused') return t('Refused');
+      return t('Could not reach');
+    };
+    const row = (url, stateClass, label, detail) => {
+      const statusProps = { className: 'relay-check-status', textContent: label };
+      if (detail) statusProps.title = detail;
+      return h('li', { className: 'relay-check-row ' + stateClass }, [
+        h('span', { className: 'relay-check-dot', 'aria-hidden': 'true' }),
+        h('span', { className: 'relay-check-host', textContent: hostOf(url) }),
+        h('span', statusProps),
+      ]);
+    };
+    const rows = [
+      ...serving.map((u) => row(u, 'is-serving', t('Serving'))),
+      ...missing.map((u) => row(u, 'is-missing', t('Not found'))),
+      ...failed.map((f) => row(f.url, 'is-failed', failedLabel(f.code), f.text)),
+    ];
+    const summary = tn('Found on {{found}} of {{count}} relay.', 'Found on {{found}} of {{count}} relays.', total, { found: serving.length });
+    return h('details', { className: 'compose-done-relays relay-check-report', open: true }, [
+      h('summary', { textContent: summary }),
+      h('ul', { className: 'relay-check-list' }, rows),
+    ]);
+  }
+
+  // WHAT A PERSON CAN BE FOUND BY in a search of your follows, besides the name shown:
+  // their other name, their NIP-05 and their lightning address. A name drawn in symbols or
+  // another script ("★ᗰ卂ᐯ★") can't be typed, and the address is how people know them.
+  // Lowercased once, here, so a keystroke compares strings and nothing more. NIP-05's "_@"
+  // (the domain's own key) is searched as the domain.
+  function personAka(meta) {
+    if (!meta || typeof meta !== 'object') return [];
+    const out = [];
+    for (const v of [meta.display_name, meta.displayName, meta.name, meta.nip05, meta.lud16]) {
+      if (typeof v !== 'string') continue;
+      const s = v.trim().toLowerCase().replace(/^_@/, '');
+      if (s && s.length <= 200 && !out.includes(s)) out.push(s);
+    }
+    return out;
+  }
+  const ADDRESS_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+  const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+  function scorePersonText(text, q, raw) {
+    if (!text) return 0;
+    if (text === q) return 6;
+    if (text.startsWith(q)) return 4;
+    let idx = text.indexOf(q);
+    if (idx === -1) return 0;
+    while (idx !== -1) {
+      if (!WORD_CHAR_RE.test(text[idx - 1])) return 3;
+      if (raw && raw.length === text.length && /[a-z]/.test(raw[idx - 1]) && /[A-Z]/.test(raw[idx])) return 3;
+      idx = text.indexOf(q, idx + 1);
+    }
+    return 2;
+  }
+  // Score how directly a candidate matches `query` (0 = none, 1 = address domain only,
+  // 2 = mid-word substring, 3 = word/camelCase boundary, 4 = prefix, 5 = exact handle or
+  // full address, 6 = exact display/profile name or root `_@domain`). Keeping shared
+  // provider domains like `@getalby.com` or `@primal.net` at score 1 keeps address lookup
+  // working while preventing follows with wallet/NIP-05 provider addresses from burying
+  // direct name matches like Alby or Primal.
+  function personMatchScore(c, query) {
+    const q = typeof query === 'string' ? query.trim().toLowerCase() : '';
+    if (!c || !q) return 0;
+    let best = 0;
+    if (typeof c.name === 'string' && c.name) {
+      const raw = c.name.trim();
+      if (raw) best = Math.max(best, scorePersonText(raw.toLowerCase(), q, raw));
+    }
+    if (Array.isArray(c.aka)) {
+      const queryIsAddr = q.includes('@') || q.includes('.');
+      for (const s of c.aka) {
+        if (typeof s !== 'string' || !s) continue;
+        if (ADDRESS_RE.test(s)) {
+          if (queryIsAddr) {
+            best = Math.max(best, Math.min(5, scorePersonText(s, q)));
+          } else {
+            const at = s.indexOf('@');
+            const localScore = Math.min(5, scorePersonText(s.slice(0, at), q));
+            if (localScore > 0) best = Math.max(best, localScore);
+            else if (s.slice(at + 1).includes(q)) best = Math.max(best, 1);
+          }
+        } else {
+          best = Math.max(best, scorePersonText(s, q));
+        }
+      }
+    }
+    return best;
+  }
+  // Three match bands for cross-tier ranking:
+  //   2 = word-start direct match (exact, prefix, word/camelCase boundary)
+  //   1 = mid-word substring match
+  //   0 = address-domain-only or relay-only match
+  // Within the same band, trust tier wins — so a follow named "Sidecar 🍸" (prefix, band 2)
+  // still outranks a stranger impersonator named "sidecar" (exact, band 2).
+  function personMatchBand(score) {
+    return score >= 3 ? 2 : score === 2 ? 1 : 0;
+  }
+  function personMatches(c, q) {
+    return personMatchScore(c, q) > 0;
+  }
+  function rankPersonCandidates(items, query, tierOf) {
+    const q = typeof query === 'string' ? query.trim().toLowerCase() : '';
+    const getTier = typeof tierOf === 'function' ? tierOf : () => 0;
+    return (items || [])
+      .map((c, i) => {
+        const score = q ? personMatchScore(c, q) : 0;
+        return { c, i, score, band: personMatchBand(score), tier: getTier(c) || 0 };
+      })
+      .sort((a, b) => (b.band - a.band) || (b.tier - a.tier) || (b.score - a.score) || (a.i - b.i))
+      .map((x) => x.c);
+  }
+
+  // Your own Sidecar accounts as local search / @-mention candidates, enriched with any
+  // cached kind:0 aliases (other name, NIP-05, lightning address) so self-search and
+  // searching your secondary accounts work immediately without relying on a follow list
+  // or a search relay's web-of-trust floor.
+  function ownAccountCandidates(accounts, cachedProfile) {
+    const out = [];
+    const seen = new Set();
+    for (const a of accounts || []) {
+      if (!a || typeof a.pubkey !== 'string' || !a.pubkey || seen.has(a.pubkey)) continue;
+      seen.add(a.pubkey);
+      const prof = typeof cachedProfile === 'function' ? cachedProfile(a.pubkey) : null;
+      const meta = prof && prof.content && typeof prof.content === 'object' ? prof.content : null;
+      const name = (typeof a.name === 'string' && a.name.trim())
+        || (prof && typeof prof.name === 'string' && prof.name.trim())
+        || null;
+      if (!name) continue;
+      const picture = (typeof a.picture === 'string' && a.picture)
+        || (prof && typeof prof.picture === 'string' && prof.picture)
+        || null;
+      const aka = meta ? personAka(meta) : [];
+      out.push({ pubkey: a.pubkey, name, picture, aka });
+    }
+    return out;
+  }
+
+  // Deduplicate candidate lists by pubkey while preserving first-seen order and merging
+  // aliases/pictures when the same account appears in multiple local sources.
+  function mergeCandidates(...lists) {
+    const byPk = new Map();
+    for (const list of lists) {
+      for (const c of list || []) {
+        if (!c || !c.pubkey) continue;
+        const prev = byPk.get(c.pubkey);
+        if (!prev) {
+          byPk.set(c.pubkey, c);
+        } else {
+          const aka = [...new Set([...(prev.aka || []), ...(c.aka || [])])];
+          byPk.set(c.pubkey, {
+            ...prev,
+            name: prev.name || c.name,
+            picture: prev.picture || c.picture,
+            aka,
+          });
+        }
+      }
+    }
+    return [...byPk.values()];
+  }
+
   return {
     show, hide, ICONS, FILLED_ICONS, icon, h,
     NB_PLANS_URL, uploadErrorParts,
     paintSavedState,
     TRACKING_PARAMS, TRACKING_PREFIXES, HOST_TRACKING_PARAMS, isTrackingParam,
     hostTrackingParams, cleanTrackedUrl, trimUrlTail, findTrackedUrls,
-    LIGHT_THEMES, COMPOSE_DARK_BAR_THEMES, PANEL_DARK_BAR_THEMES, logoSrcFor, avatarPhSrc, buildUrlRow, relTime, longformDraftItems, buildLongformDraftList,
+    LIGHT_THEMES, COMPOSE_DARK_BAR_THEMES, PANEL_DARK_BAR_THEMES, logoSrcFor, avatarPhSrc, buildUrlRow, relTime, longformDraftItems, countLocalDrafts, buildLongformDraftList,
     installComposer,
     // Furniture: the same three things every composer needs, wired through installComposer
     // so they read their relays and their profile cache from whichever page installed it.
@@ -6617,24 +9211,36 @@ window.SidecarCore = (function () {
     splitTrailingQuote, takeTrailingQuote, proseWithQuotes, quoteEntriesFromPaste, placeQuote, moveQuoteEntry, buildAttachmentsLabel,
     movePicture, canMovePicture, pictureCount, addMedia, replaceMedia, draftSnippet,
     composeNoteContent, stripDraftMediaUrls, buildMediaDrawer, videoThumbCover, primeVideoThumb,
-    replyTags, replyKind, WEB_COMMENT_KIND, readRef, serializeEditor, textFromHtml, markdownFromHtml, transferText, mentionPTags, quoteTags, noteBodyTags, hashtagTags, linkBareRefs,
-    parseSilentTags, parseEventRef, fetchEventRef, devReplyTags,
+    replyTags, replyKind, replyHintAuthors, replyTargetEntity, fillOpenInClient, WEB_COMMENT_KIND, readRef, serializeEditor, textFromHtml, markdownFromHtml, transferText, mentionPTags, quoteTags, noteBodyTags, hashtagTags, linkBareRefs,
+    plainHttpLinks, secureLinks, secureLinksInEditor, createHttpOffer,
+    parseSilentTags, parseEventRef, findPostRef, fetchEventRef, devReplyTags,
     renderTextWithCode, makeMediaExpandable, openMediaLightbox,
     POLL_KIND, POLL_SINGLE, POLL_MULTIPLE, POLL_DEFAULT_SECS, POLL_DURATIONS,
     pollOptionId, newPollDraft, pollEndsAtFor, pollDraftOptions, pollDraftIsPostable, buildPollTags,
     buildPollEditor,
     emojiGroups, emojiQuery, emojiHit, EMOJI_SEARCH_MAX, buildEmojiPicker, composeToolBtn, buildPowButton,
-    recompressImage, stripPrivateMetadata, pngHdrInfo, pqToSdrTable, emojiGroupLabel,
+    recompressImage, stripPrivateMetadata, readTextFiles,
+    // Pictures staged in this browser until the post goes out: pure of deps.
+    DOWNSCALE_MAX_EDGE, downscalePlan, keepSmaller, downscaleImage,
+    createStagedStore, memoryStagedBackend, idbStagedBackend, useStagedBackend, stagedStore,
+    isStagedSlot, isMemeableSlot, isStagedUploading, hasStaged, stagedIdsIn, finalizeStaged, resolveUploaded, mergeUploaded, missingStaged,
+    stagedSrc, revokeStagedSrc, revokeAllStagedSrc, fillStagedThumb, markStagedMissing, discardStaged,
+    readStagedMeme, saveStagedMeme, clearStagedMeme,
+    sweepStagedOnce, previewNoteContent, STAGED_PREVIEW_PREFIX,
+    resolveUploadedMedia: (media) => resolveUploaded(media, stagedStore()),
+    missingStagedMedia: (media) => missingStaged(media, stagedStore()), isTextFile, textFileRefusal, pngHdrInfo, pqToSdrTable, emojiGroupLabel,
     GIF_TOPICS, gifTopicsFor, gifSearchUrl, gifSuggestUrl, gifFromItem, parseGifPage, parseGifSuggestions, buildGifPicker,
     loneMediaUrl, removeUrlFromEditor, urlOnBoundary,
     postFingerprint, freshRecentPosts, RECENT_POSTS_KEY,
     draftHasContent, otherDraftEntries, buildSavedDraftList,
-    draftHasWork, shelveNoteDraft, unshelveNoteDraft, SHELVED_NOTE_MAX,
+    draftHasWork, shelveNoteDraft, unshelveNoteDraft, SHELVED_NOTE_MAX, shelfCount, startNewNote, buildShelfMeter, pollSlotKey, movePollOutOfNote,
     RELAY_DRAFT_KIND, PRIVATE_RELAYS_KIND, RELAY_DRAFT_KINDS, RELAY_DRAFT_TTL_SECS,
     draftToEvent, draftFromEvent, splitDraftContent, relayDraftWrap, relayDraftBlank, newRelayDraftId,
-    draftSum, liveRelayDrafts, openRelayDrafts, parsePrivateRelayList, adoptRelayDraft, relayDraftIsLocal,
+    draftSum, relayGoneStore, liveRelayDrafts, openRelayDrafts, parsePrivateRelayList, adoptRelayDraft, relayDraftIsLocal,
     queryAnswered, installRelayDrafts, buildRelayDraftsPane,
     publishFailed, publishRefusal, publishToRelays, groupRefusals, PUBLISH_CAP_MS,
-    refusalLines, acceptedLine, relayReportNode,
+    refusalLines, acceptedLine, relayReportNode, CHECK_CAP_MS, checkPublishedEvent, relayCheckNode,
+    personAka, personMatchScore, personMatchBand, personMatches, rankPersonCandidates, ownAccountCandidates, mergeCandidates,
+    bolt11Sats, decodeBolt11, bech32WordsToText, extractBolt11Invoices, stripBolt11Invoices, lightningInvoiceEl,
   };
 })();

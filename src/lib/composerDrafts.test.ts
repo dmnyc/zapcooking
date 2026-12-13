@@ -72,7 +72,7 @@ describe('one draft, one id', () => {
     r.all[id].relay = { d: id, k: 1, at: 5, sum: contentSum(r.all[id]) };
     r = writeDraft(r.all, r.blanks, id, note(''), 2000, ids);
     expect(r.all).toEqual({});
-    expect(r.blanks[id]).toEqual({ k: 1, at: 5 });
+    expect(r.blanks[id]).toEqual({ k: 1, at: 5, queuedAt: 2 });
     expect(r.id).toBe(id);
 
     r = writeDraft(r.all, r.blanks, r.id, note('Stew'), 3000, ids);
@@ -84,9 +84,9 @@ describe('one draft, one id', () => {
   it('posting removes the draft and queues its relay copy for blanking', () => {
     const r = writeDraft({}, {}, null, note('Soup'), 1000, ids);
     r.all[r.id!].relay = { d: r.id!, k: 1, at: 7, sum: 'x' };
-    const after = removeDraft(r.all, r.blanks, r.id!);
+    const after = removeDraft(r.all, r.blanks, r.id!, 9000);
     expect(after.all).toEqual({});
-    expect(after.blanks).toEqual({ [r.id!]: { k: 1, at: 7 } });
+    expect(after.blanks).toEqual({ [r.id!]: { k: 1, at: 7, queuedAt: 9 } });
   });
 
   it('a draft that never reached the relays leaves nothing to blank', () => {
@@ -144,22 +144,46 @@ describe('relay copies', () => {
 
   it('merges by d: a draft from the relays is never added twice', () => {
     const items = [{ d: 'sidecar-1-abc', k: 1, at: 10, fields: note('From Sidecar') }];
-    let all: DraftMap = mergeRemote({}, {}, items);
-    all = mergeRemote(all, {}, items);
+    let all: DraftMap = mergeRemote({}, {}, items).all;
+    all = mergeRemote(all, {}, items).all;
     expect(Object.keys(all)).toEqual(['sidecar-1-abc']);
     expect(all['sidecar-1-abc'].relay).toMatchObject({ d: 'sidecar-1-abc', at: 10 });
   });
 
   it('a local edit not yet pushed wins over the relay copy', () => {
-    let all = mergeRemote({}, {}, [{ d: 'x', k: 1, at: 10, fields: note('v1') }]);
+    let all = mergeRemote({}, {}, [{ d: 'x', k: 1, at: 10, fields: note('v1') }]).all;
     all = { ...all, x: { ...all.x, text: 'v1 edited here' } };
-    all = mergeRemote(all, {}, [{ d: 'x', k: 1, at: 20, fields: note('v2 from elsewhere') }]);
+    all = mergeRemote(all, {}, [{ d: 'x', k: 1, at: 20, fields: note('v2 from elsewhere') }]).all;
     expect(all.x.text).toBe('v1 edited here');
   });
 
-  it('a draft queued for blanking is not brought back', () => {
-    const all = mergeRemote({}, { x: { k: 1, at: 9 } }, [{ d: 'x', k: 1, at: 10, fields: note('gone') }]);
-    expect(all).toEqual({});
+  it('a draft queued for blanking is not brought back while the relay copy is older or equal', () => {
+    const blanks = { x: { k: 1, at: 9, queuedAt: 15 } };
+    const r = mergeRemote({}, blanks, [{ d: 'x', k: 1, at: 15, fields: note('gone') }]);
+    expect(r.all).toEqual({});
+    expect(r.blanks).toEqual(blanks);
+  });
+
+  it('a newer relay draft under a queued blank d is kept and dropped from the blank queue', () => {
+    const blanks = { x: { k: 1, at: 9, queuedAt: 15 } };
+    const r = mergeRemote({}, blanks, [{ d: 'x', k: 1, at: 20, fields: note('newer from another app') }]);
+    expect(r.all.x.text).toBe('newer from another app');
+    expect(r.blanks).toEqual({});
+  });
+
+  it('storeDrafts returns whether writing to localStorage succeeded', () => {
+    useDraftScope(me);
+    const r = writeDraft({}, {}, null, note('Soup'), 1000, ids);
+    expect(storeDrafts(r.all, r.blanks)).toBe(true);
+    const orig = localStorage.setItem;
+    localStorage.setItem = () => {
+      throw new DOMException('quota', 'QuotaExceededError');
+    };
+    try {
+      expect(storeDrafts(r.all, r.blanks)).toBe(false);
+    } finally {
+      localStorage.setItem = orig;
+    }
   });
 
   it('a note round-trips through Sidecar’s shape, with this app’s client tag', () => {
@@ -269,6 +293,45 @@ describe('sync', () => {
     expect(blank.content).toBe('');
     expect(blank.tags).toContainEqual(['d', r.id]);
     expect(loadDrafts()).toEqual({});
+    expect(loadBlanks()).toEqual({});
+  });
+
+  it('does not blank a newer draft another app saved under a queued blank d', async () => {
+    const { io, held, published } = fakeRelays();
+    io.core = core;
+    const r = writeDraft({}, {}, null, note('Soup'), 1000, ids);
+    storeDrafts(r.all, r.blanks);
+    const sync = createDraftSync(io);
+    await sync.sync();
+    const firstAt = published[0].created_at;
+
+    // Deleted here at firstAt + 10, while offline so the blank cannot land.
+    const gone = removeDraft(loadDrafts(), loadBlanks(), r.id!, (firstAt + 10) * 1000);
+    storeDrafts(gone.all, gone.blanks);
+    const origPublish = io.publish;
+    io.publish = async () => {
+      throw new Error('offline');
+    };
+    await sync.sync({ pull: false });
+    expect(loadBlanks()[r.id!]).toBeDefined();
+
+    // Another app saves a newer draft under the same d after the blank was queued.
+    io.publish = origPublish;
+    held.push({
+      id: 'newer-remote',
+      pubkey: me,
+      kind: 31234,
+      created_at: firstAt + 60,
+      content: 'enc:' + JSON.stringify({ kind: 1, content: 'Rewritten elsewhere', tags: [], created_at: firstAt + 60 }),
+      tags: [['d', r.id!], ['k', '1']]
+    });
+
+    const beforePub = published.length;
+    const report = await sync.sync();
+    expect(report.blanked).toBe(0);
+    expect(report.pulled).toBe(1);
+    expect(published).toHaveLength(beforePub); // never blanked
+    expect(loadDrafts()[r.id!].text).toBe('Rewritten elsewhere');
     expect(loadBlanks()).toEqual({});
   });
 

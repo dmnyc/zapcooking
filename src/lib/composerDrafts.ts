@@ -80,7 +80,13 @@ export interface ComposerDraft {
 }
 
 export type DraftMap = Record<string, ComposerDraft>;
-export type BlankMap = Record<string, { k: number; at: number }>;
+export type BlankEntry = { k: number; at: number; queuedAt?: number };
+export type BlankMap = Record<string, BlankEntry>;
+
+/** Newest relay timestamp (unix seconds) covered by a queued blank. */
+export function blankCutoff(b: BlankEntry): number {
+  return Math.max(b.at || 0, b.queuedAt || 0);
+}
 
 // ── content ────────────────────────────────────────────────────────
 
@@ -151,7 +157,9 @@ export function writeDraft(
     if (id && nextAll[id]) {
       const gone = nextAll[id];
       delete nextAll[id];
-      if (gone.relay) nextBlanks[id] = { k: gone.relay.k, at: gone.relay.at };
+      if (gone.relay) {
+        nextBlanks[id] = { k: gone.relay.k, at: gone.relay.at, queuedAt: Math.floor(nowMs / 1000) };
+      }
     }
     return { all: nextAll, blanks: nextBlanks, id };
   }
@@ -173,14 +181,17 @@ export function writeDraft(
 export function removeDraft(
   all: DraftMap,
   blanks: BlankMap,
-  id: string
+  id: string,
+  nowMs: number = Date.now()
 ): { all: DraftMap; blanks: BlankMap } {
   const nextAll = { ...all };
   const nextBlanks = { ...blanks };
   const gone = nextAll[id];
   if (gone) {
     delete nextAll[id];
-    if (gone.relay) nextBlanks[id] = { k: gone.relay.k, at: gone.relay.at };
+    if (gone.relay) {
+      nextBlanks[id] = { k: gone.relay.k, at: gone.relay.at, queuedAt: Math.floor(nowMs / 1000) };
+    }
   }
   return { all: nextAll, blanks: nextBlanks };
 }
@@ -313,16 +324,23 @@ export function liveWraps(events: WrapEvent[], selfPubkey: string, nowSecs: numb
  * Relay drafts into the local store, keyed by d — so a draft is never
  * here twice. A local copy edited since its last push keeps the local
  * edit (it goes up on the next push); otherwise the newer relay copy
- * wins. A d queued for blanking is not brought back.
+ * wins. A d queued for blanking is skipped only when the relay copy is
+ * at or before the queued blank; a newer copy is another app's newer
+ * draft, so the queued blank is dropped and the draft is merged.
  */
 export function mergeRemote(
   all: DraftMap,
   blanks: BlankMap,
   items: { d: string; k: number; at: number; fields: DraftFields }[]
-): DraftMap {
+): { all: DraftMap; blanks: BlankMap } {
   const next = { ...all };
+  const nextBlanks = { ...blanks };
   for (const it of items) {
-    if (blanks[it.d]) continue;
+    const queued = nextBlanks[it.d];
+    if (queued) {
+      if (it.at <= blankCutoff(queued)) continue;
+      delete nextBlanks[it.d];
+    }
     const local = next[it.d];
     const sum = contentSum(it.fields);
     if (local) {
@@ -337,7 +355,7 @@ export function mergeRemote(
       relay: { d: it.d, k: it.k, at: it.at, sum }
     };
   }
-  return next;
+  return { all: next, blanks: nextBlanks };
 }
 
 // ── persistence ────────────────────────────────────────────────────
@@ -381,7 +399,8 @@ const SEEN_RETRY_MS = 24 * 60 * 60 * 1000;
 /**
  * Whether a relay wrap needs the signer to open it. Not when this device
  * already holds that version (it pushed it, or opened it before), when it
- * was deleted here, or when local edits will replace it anyway.
+ * was deleted here (unless a newer copy arrived after the blank was queued),
+ * or when local edits will replace it anyway.
  */
 export function needsDecrypt(
   ev: { d: string; at: number },
@@ -390,7 +409,8 @@ export function needsDecrypt(
   seen: SeenMap,
   nowMs: number
 ): boolean {
-  if (blanks[ev.d]) return false;
+  const queued = blanks[ev.d];
+  if (queued && ev.at <= blankCutoff(queued)) return false;
   const local = all[ev.d];
   if (local && (needsPush(local) || (local.relay && local.relay.at >= ev.at))) return false;
   const was = seen[ev.d];
@@ -398,12 +418,14 @@ export function needsDecrypt(
   return true;
 }
 
-export function storeDrafts(all: DraftMap, blanks: BlankMap, who = scope): void {
+export function storeDrafts(all: DraftMap, blanks: BlankMap, who = scope): boolean {
   try {
     localStorage.setItem(scoped(COMPOSER_DRAFTS_KEY, who), JSON.stringify(all));
     localStorage.setItem(scoped(COMPOSER_BLANKS_KEY, who), JSON.stringify(blanks));
+    return true;
   } catch {
-    /* storage blocked: the draft is still in the editor */
+    /* storage blocked or full: the draft is still in the editor */
+    return false;
   }
 }
 
@@ -441,10 +463,11 @@ export interface SyncReport {
 }
 
 /**
- * One sync: blank what was posted or emptied, push what changed, then
- * read the relays and merge. Callers share an in-flight sync. Reads and
- * writes the store itself, so a sync that outlives the composer (one
- * started as it closed) still lands.
+ * One sync: push what changed, read the relays and merge (dropping any
+ * queued blank superseded by a newer relay draft), then blank what is
+ * still queued. Callers share an in-flight sync. Reads and writes the
+ * store itself, so a sync that outlives the composer (one started as it
+ * closed) still lands.
  */
 export function createDraftSync(io: SyncIO) {
   let running: Promise<SyncReport> | null = null;
@@ -465,8 +488,8 @@ export function createDraftSync(io: SyncIO) {
     return { d: d.id, k, at: nowSecs, sum: contentSum(d) };
   }
 
-  async function blankOne(d: string, prior: { k: number; at: number }): Promise<void> {
-    const nowSecs = Math.max(Math.floor(io.now() / 1000), prior.at + 1);
+  async function blankOne(d: string, prior: BlankEntry): Promise<void> {
+    const nowSecs = Math.max(Math.floor(io.now() / 1000), blankCutoff(prior) + 1);
     // Blanked wherever drafts are read from: another client may hold it there.
     await io.publish(await io.readRelays(), {
       kind: DRAFT_WRAP_KIND,
@@ -486,19 +509,6 @@ export function createDraftSync(io: SyncIO) {
     const loadBlanks_ = () => loadBlanks(who);
     const store_ = (all: DraftMap, blanks: BlankMap) => storeDrafts(all, blanks, who);
 
-    for (const [d, prior] of Object.entries(loadBlanks_())) {
-      try {
-        await blankOne(d, prior);
-        if (!sameAccount()) return report;
-        const blanks = loadBlanks_();
-        delete blanks[d];
-        store_(loadDrafts_(), blanks);
-        report.blanked++;
-      } catch {
-        report.failed++;
-      }
-    }
-
     for (const d of listDrafts(loadDrafts_()).filter(needsPush)) {
       try {
         const ptr = await pushOne(d);
@@ -515,48 +525,74 @@ export function createDraftSync(io: SyncIO) {
       }
     }
 
-    if (!pull) return report;
-    try {
-      const me = who;
-      const events = await io.query(await io.readRelays(), {
-        kinds: [DRAFT_WRAP_KIND],
-        authors: [me],
-        '#k': [String(NOTE_KIND), String(POLL_KIND)],
-        limit: 200
-      });
-      const items: { d: string; k: number; at: number; fields: DraftFields }[] = [];
-      const seen = loadSeen(who);
-      const known = loadDrafts_();
-      const knownBlanks = loadBlanks_();
-      for (const ev of liveWraps(events, me, Math.floor(io.now() / 1000))) {
-        const d = ev.tags.find((t) => t[0] === 'd')![1];
-        const k = Number(ev.tags.find((t) => t[0] === 'k')![1]);
-        // Every decrypt is a signer request: a version this device has
-        // already opened, or holds itself, is not asked for again.
-        if (!needsDecrypt({ d, at: ev.created_at }, known, knownBlanks, seen, io.now())) continue;
-        report.decrypted++;
-        try {
-          const plain = await io.decrypt(ev.content);
-          seen[d] = { at: ev.created_at };
-          if (!plain.trim()) continue; // another client's way of deleting
-          const fields = parseInner(JSON.parse(plain), k, { core: io.core, selfPubkey: me });
-          if (fields && draftHasContent(fields)) items.push({ d, k, at: ev.created_at, fields });
-        } catch {
-          // Unopenable (refused, timed out, not ours to read): left alone,
-          // never overwritten, and asked about again tomorrow, not next open.
-          seen[d] = { at: ev.created_at, retryAt: io.now() + SEEN_RETRY_MS };
+    if (pull) {
+      try {
+        const me = who;
+        const events = await io.query(await io.readRelays(), {
+          kinds: [DRAFT_WRAP_KIND],
+          authors: [me],
+          '#k': [String(NOTE_KIND), String(POLL_KIND)],
+          limit: 200
+        });
+        const items: { d: string; k: number; at: number; fields: DraftFields }[] = [];
+        const supersededBlanks = new Set<string>();
+        const seen = loadSeen(who);
+        const known = loadDrafts_();
+        const knownBlanks = loadBlanks_();
+        for (const ev of liveWraps(events, me, Math.floor(io.now() / 1000))) {
+          const d = ev.tags.find((t) => t[0] === 'd')![1];
+          const k = Number(ev.tags.find((t) => t[0] === 'k')![1]);
+          // A live wrap saved after a blank was queued belongs to another
+          // app's newer draft: strike the blank even if decryption is refused.
+          const queued = knownBlanks[d];
+          if (queued && ev.created_at > blankCutoff(queued)) supersededBlanks.add(d);
+          // Every decrypt is a signer request: a version this device has
+          // already opened, or holds itself, is not asked for again.
+          if (!needsDecrypt({ d, at: ev.created_at }, known, knownBlanks, seen, io.now())) continue;
+          report.decrypted++;
+          try {
+            const plain = await io.decrypt(ev.content);
+            seen[d] = { at: ev.created_at };
+            if (!plain.trim()) continue; // another client's way of deleting
+            const fields = parseInner(JSON.parse(plain), k, { core: io.core, selfPubkey: me });
+            if (fields && draftHasContent(fields)) items.push({ d, k, at: ev.created_at, fields });
+          } catch {
+            // Unopenable (refused, timed out, not ours to read): left alone,
+            // never overwritten, and asked about again tomorrow, not next open.
+            seen[d] = { at: ev.created_at, retryAt: io.now() + SEEN_RETRY_MS };
+          }
         }
+        if (!sameAccount()) return report;
+        storeSeen(seen, who);
+        const blanks = loadBlanks_();
+        const before = loadDrafts_();
+        const merged = mergeRemote(before, blanks, items);
+        for (const d of supersededBlanks) {
+          const cur = merged.blanks[d];
+          if (cur && knownBlanks[d] && blankCutoff(cur) <= blankCutoff(knownBlanks[d])) {
+            delete merged.blanks[d];
+          }
+        }
+        report.pulled = Object.keys(merged.all).filter((id) => merged.all[id] !== before[id]).length;
+        store_(merged.all, merged.blanks);
+      } catch {
+        report.failed++;
       }
-      if (!sameAccount()) return report;
-      storeSeen(seen, who);
-      const blanks = loadBlanks_();
-      const before = loadDrafts_();
-      const merged = mergeRemote(before, blanks, items);
-      report.pulled = Object.keys(merged).filter((id) => merged[id] !== before[id]).length;
-      store_(merged, blanks);
-    } catch {
-      report.failed++;
     }
+
+    for (const [d, prior] of Object.entries(loadBlanks_())) {
+      try {
+        await blankOne(d, prior);
+        if (!sameAccount()) return report;
+        const blanks = loadBlanks_();
+        delete blanks[d];
+        store_(loadDrafts_(), blanks);
+        report.blanked++;
+      } catch {
+        report.failed++;
+      }
+    }
+
     return report;
   }
 

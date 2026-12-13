@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { page } from '$app/stores';
   import { mountMonoComposer, type MonoTab } from '$lib/sidecar/mount';
+  import { setBottomDockClaim } from '$lib/stores/bottomDock';
 
   export const ssr = false;
   export const prerender = false;
@@ -20,6 +21,7 @@
   $: tab = (TABS.includes(tabParam as MonoTab) ? tabParam : 'notes') as MonoTab;
 
   onMount(async () => {
+    setBottomDockClaim('compose', true);
     try {
       handle = await mountMonoComposer(container, { tab, live });
     } catch (e) {
@@ -33,6 +35,7 @@
   $: if (handle && tab) handle.setTab(tab);
 
   onDestroy(() => {
+    setBottomDockClaim('compose', false);
     handle?.destroy();
     handle = null;
   });
