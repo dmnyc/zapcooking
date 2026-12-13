@@ -36,6 +36,7 @@ import { isScrollbarStyling, scopeStylesheet } from './scopeCss';
 import { MONO_DRAFTS_LIST_KEY } from '$lib/monoComposerStore';
 import {
   contentSum,
+  draftHasContent,
   listDrafts,
   loadBlanks,
   loadDrafts,
@@ -136,6 +137,7 @@ interface EditorApi {
   focus(): void;
   getText(): string;
   insertText(t: string): void;
+  holdForHttp(action: string): boolean;
 }
 
 interface ComposerController {
@@ -192,6 +194,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     SidecarCore: {
       installComposer: (d: Record<string, unknown>) => ComposerController & Record<string, unknown>;
       removeUrlFromEditor: (el: HTMLElement, url: string) => void;
+      urlIsVideo: (url: string) => boolean;
       quoteEntriesFromPaste: (plain: string, media: unknown[]) => unknown[];
       linkBareRefs(text: string, NT: unknown): string;
       proseWithQuotes(prose: string, media: unknown[]): string;
@@ -230,6 +233,9 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       primeVideoThumb(el: HTMLVideoElement, cell: HTMLElement): void;
       readVideoMeta(file: File): Promise<{ mime?: string; dim?: string }>;
       uploadErrorParts(e: unknown): (Node | string)[];
+      postFingerprint(pubkey: string, draft: Record<string, unknown>, replyTo: unknown): Promise<string>;
+      freshRecentPosts(all: Record<string, number>, now: number): Record<string, number>;
+      relTime(ts: number): string;
     };
   }).SidecarCore;
   const composer = SidecarCore.installComposer(deps) as ComposerController;
@@ -323,11 +329,51 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       padding: 12px 0 var(--mono-pad-b, 2rem);
       background: var(--color-bg-secondary, #1f2937);
     }
+    :scope.mono-in-modal .compose-sheet[data-tab="notes"] .mono-foot.is-docked {
+      border-top: 1px solid var(--border);
+    }
+    /* On /compose the page scrolls inside #app-scroll: keep the notes footer
+       pinned along the bottom edge of the card too, clearing the mobile
+       BottomNav below lg. */
+    :scope:not(.mono-in-modal) .compose-sheet[data-tab="notes"] .mono-foot {
+      position: sticky; bottom: var(--bottom-nav-height, 0px); z-index: 5;
+      margin: 0 calc(-1 * var(--mono-sheet-pad-x, 24px)) calc(-1 * var(--mono-sheet-pad-b, 24px));
+      padding: 12px var(--mono-sheet-pad-x, 24px) var(--mono-sheet-pad-b, 24px);
+      background: var(--velvet-1);
+      border-radius: 0 0 var(--mono-card-r, 18px) var(--mono-card-r, 18px);
+    }
+    @media (min-width: 1024px) {
+      :scope:not(.mono-in-modal) .compose-sheet[data-tab="notes"] .mono-foot { bottom: 0; }
+    }
+    :scope:not(.mono-in-modal) .compose-sheet[data-tab="notes"] .mono-foot.is-docked {
+      border-top: 1px solid var(--border);
+      border-radius: 0;
+      box-shadow: 0 -10px 26px rgba(0, 0, 0, 0.25);
+    }
+    .mono-foot-sentinel { height: 0; pointer-events: none; }
+    /* The offer to attach a pasted media URL sticks to the top of the scroll
+       container while the editor wrap is on screen, and leaves with it. The
+       re-vendored core wraps .attach-row inside .attach-slot; sticking the
+       slot keeps it anchored across the full height of .compose-editor-wrap,
+       while background/border/shadow live on .attach-row so a hidden offer
+       leaves zero visual footprint. */
+    .compose-editor-wrap > .attach-slot {
+      position: sticky; top: var(--header-h, 0px); z-index: 4;
+    }
+    :scope.mono-in-modal .compose-editor-wrap > .attach-slot { top: 0; }
+    .compose-editor-wrap > .attach-slot > .attach-row {
+      padding: 6px 8px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--velvet-1); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+    }
+    :scope.mono-in-modal .compose-editor-wrap > .attach-slot > .attach-row {
+      background: var(--color-bg-secondary, var(--velvet-1));
+    }
     .compose-editor.is-empty::before,
     input::placeholder, textarea::placeholder { color: var(--placeholder); opacity: 1; }
     .compose-thumb-alt.is-open { outline: 2px solid var(--lav); outline-offset: 1px; }
     @media (prefers-reduced-motion: reduce) {
-      .mono-seg.is-uploading::after { animation: none; }
+      .mono-seg.is-uploading::after,
+      .mono-dock-tile.is-new { animation: none; }
     }
     /* Button tabs: the kind row is Sidecar's segmented switch at full
        width, the Write / Preview row the same switch, compact. */
@@ -364,11 +410,39 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
        while the send countdown runs, the bar fills left to right and a
        red Cancel pill sits beside it. */
     .mono-foot { display: flex; flex-direction: column; gap: 8px; }
+    .mono-foot .error { margin: 0; }
+    .mono-foot .error:empty { display: none; }
     .mono-action-row { display: flex; align-items: center; gap: 8px; }
+    .mono-dock-strip { display: none; }
+    .mono-foot.has-dock-strip .mono-dock-strip:not(:empty) {
+      display: flex; align-items: center; gap: 6px;
+      flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none;
+    }
+    .mono-dock-tile {
+      position: relative; flex: 0 0 44px; width: 44px; height: 44px;
+      display: grid; place-items: center; overflow: hidden; cursor: pointer;
+      border-radius: min(8px, var(--mono-card-r, 8px));
+      border: 1px solid var(--border);
+      background: var(--velvet-2); color: var(--muted); box-sizing: border-box;
+    }
+    .mono-dock-tile img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .mono-dock-tile .compose-thumb-vid svg { width: 16px; height: 16px; }
+    .mono-dock-tile .compose-thumb-vid span { font-size: 8px; }
+    .mono-dock-tile.is-quote { font-size: 26px; line-height: 1; font-family: Georgia, serif; }
+    .mono-dock-tile.is-new { animation: mono-dock-tile-in 0.32s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
+    @keyframes mono-dock-tile-in {
+      from { transform: scale(0.6); opacity: 0; }
+      to { transform: none; opacity: 1; }
+    }
+    .mono-dock-count {
+      display: none; flex-shrink: 0; font-size: 12px; color: var(--muted, #999);
+      font-variant-numeric: tabular-nums; white-space: nowrap;
+    }
+    .mono-foot.is-docked .mono-dock-count:not(:empty) { display: inline; }
     .mono-cancel { flex-shrink: 0; padding: 10px 18px; border-radius: 9999px; border: none;
       font: inherit; font-size: 14px; font-weight: 500; background: #ef4444; color: #fff; cursor: pointer; }
     .mono-cancel[hidden] { display: none; }
-    .mono-post { flex: 1; position: relative; overflow: hidden; border: none; border-radius: 9999px;
+    .mono-post { flex: 1 0 110px; position: relative; overflow: hidden; border: none; border-radius: 9999px;
       padding: 11px 20px; font: inherit; font-size: 15px; font-weight: 600; color: #fff; white-space: nowrap;
       background: var(--color-action, var(--orange)); cursor: pointer; transition: opacity 0.15s; }
     .mono-post:not(:disabled):not(.mono-post--counting):hover { background: var(--color-action-hover, var(--orange)); }
@@ -399,6 +473,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     .mono-drafts-status:empty { display: none; }
     .mono-drafts-empty { margin: 4px 0; font-size: 13px; color: var(--muted); }
     .mono-drafts-list { display: flex; flex-direction: column; gap: 8px; }
+    .mono-drafts-heading { margin: 6px 0 2px; font-size: 12px; font-weight: 600; color: var(--muted); }
+    .mono-drafts-heading:first-child { margin-top: 0; }
     .mono-draft { display: flex; align-items: stretch; min-width: 0; border-radius: 10px;
       background: var(--hover-soft); border: 1px solid var(--border); }
     .mono-draft:hover, .mono-draft.is-current { border-color: var(--gold-soft); }
@@ -408,7 +484,13 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     .mono-draft-kind { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .mono-draft-meta { margin-inline-start: auto; flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px;
       font-size: 12px; color: var(--muted); }
+    .mono-draft-cloud { position: relative; display: inline-flex; }
     .mono-draft-cloud.is-synced { color: var(--success); }
+    .mono-draft-cloud.is-stale { color: var(--warn, var(--orange)); }
+    .mono-draft-cloud.is-stale::after {
+      content: ''; position: absolute; top: -1px; right: -2px;
+      width: 5px; height: 5px; border-radius: 50%; background: var(--warn, var(--orange));
+    }
     .mono-draft-snip { font-size: 13px; color: var(--text-2); line-height: 1.45;
       display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
     .mono-draft-del { border: none; background: none; flex-shrink: 0; padding: 0 12px; }
@@ -514,11 +596,13 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
 
         <div class="compose-actions" data-mono="actions"></div>
         <div data-mono="relay-popover" hidden></div>
-        <p class="error" data-mono="err"></p>
         <div class="mono-need" data-mono="need" hidden></div>
 
-        <footer class="mono-foot">
+        <footer class="mono-foot" data-mono="foot">
+          <p class="error" data-mono="err"></p>
           <div class="mono-action-row">
+            <div class="mono-dock-strip" data-mono="dock-strip" aria-hidden="true"></div>
+            <span class="mono-dock-count" data-mono="dock-count" aria-hidden="true"></span>
             <button type="button" class="mono-cancel" data-mono="cancel" hidden>Cancel</button>
             <button type="button" class="mono-post" data-mono="post" disabled>
               <span class="mono-post-fill" aria-hidden="true"></span>
@@ -526,6 +610,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
             </button>
           </div>
         </footer>
+        <div class="mono-foot-sentinel" data-mono="foot-sentinel" aria-hidden="true"></div>
       </main>
     </div>`;
 
@@ -533,11 +618,54 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     page.querySelector(`[data-mono="${name}"]`) as T;
   const slotEl = el('slot');
   const errEl = el<HTMLParagraphElement>('err');
+  const footEl = el<HTMLElement>('foot');
+  const footSentinelEl = el<HTMLElement>('foot-sentinel');
+  const dockStripEl = el<HTMLElement>('dock-strip');
+  const dockCountEl = el<HTMLElement>('dock-count');
   const postBtn = el<HTMLButtonElement>('post');
   const savedEl = page.querySelector('.compose-saved') as HTMLElement;
   const cancelBtn = el<HTMLButtonElement>('cancel');
   const postLabel = el('post-label');
-  const postLabelText = () => (currentTab === 'recipes' || currentTab === 'reads' ? 'Review' : 'Post');
+  const RECENT_POSTS_KEY = 'zapcooking_recent_posts';
+  const REPEAT_HOLD_MS = 2000;
+  let repeatAsked: string | null = null;
+  let repeatHoldUntil = 0;
+  let repeatHoldTimer: ReturnType<typeof setTimeout> | null = null;
+  const postLabelText = () =>
+    repeatAsked !== null
+      ? 'Post it again?'
+      : currentTab === 'recipes' || currentTab === 'reads'
+        ? 'Review'
+        : 'Post';
+  function clearRepeatAsked() {
+    if (repeatAsked === null && !repeatHoldUntil) return;
+    repeatAsked = null;
+    repeatHoldUntil = 0;
+    if (repeatHoldTimer) {
+      clearTimeout(repeatHoldTimer);
+      repeatHoldTimer = null;
+    }
+    if (!posting && countdownRaf === null) postLabel.textContent = postLabelText();
+  }
+  function recentlyPostedAt(fp: string): number {
+    try {
+      const raw = JSON.parse(sessionStorage.getItem(RECENT_POSTS_KEY) || '{}') as Record<string, number>;
+      return SidecarCore.freshRecentPosts(raw, Date.now())[fp] || 0;
+    } catch {
+      return 0;
+    }
+  }
+  function rememberPosted(fp: string) {
+    if (!fp) return;
+    try {
+      const raw = JSON.parse(sessionStorage.getItem(RECENT_POSTS_KEY) || '{}') as Record<string, number>;
+      const all = SidecarCore.freshRecentPosts(raw, Date.now());
+      all[fp] = Date.now();
+      sessionStorage.setItem(RECENT_POSTS_KEY, JSON.stringify(all));
+    } catch {
+      /* sessionStorage blocked: guard is best-effort */
+    }
+  }
   const thumbsEl = el('thumbs');
   const relayPopover = el('relay-popover');
   const actionsEl = el('actions');
@@ -621,13 +749,31 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       recipeForm.directions.length || recipeForm.notes.trim());
   const articleHasContent = () =>
     !!(articleForm.title.trim() || articleForm.body.trim() || articleForm.summary.trim());
+  const currentTabHasContent = () =>
+    currentTab === 'recipes'
+      ? recipeHasContent()
+      : currentTab === 'reads'
+        ? articleHasContent()
+        : draftHasContent(noteFields());
 
-  function writeLocal(key: string, value: unknown) {
+  // Close-toast state: remember whether a close is the post/mine path, and
+  // whether another tab's draft was edited and parked during this session.
+  let closedByPost = false;
+  let tabDirty = false;
+  let parkedDirtyHasContent = false;
+  let parkedSaveFailed = false;
+  // Compact dock strip tracks which media objects have already been seen so
+  // only newly attached items scale in.
+  const dockSeen = new WeakSet<object>();
+
+  function writeLocal(key: string, value: unknown): boolean {
     try {
       if (value) localStorage.setItem(key, JSON.stringify({ ...(value as object), at: Date.now() }));
       else localStorage.removeItem(key);
+      return true;
     } catch (_) {
-      /* storage blocked: the draft is still on screen */
+      /* storage blocked or full: the draft is still on screen */
+      return false;
     }
   }
   function readLocal<T>(key: string): (T & { at: number }) | null {
@@ -638,29 +784,49 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     }
   }
 
-  /** Write what is on screen to the device, now. */
-  function saveNow() {
+  /** Write what is on screen to the device, now. Returns whether storage wrote. */
+  function saveNow(): boolean {
     if (draftTimer) {
       clearTimeout(draftTimer);
       draftTimer = null;
     }
-    if (currentTab === 'recipes') writeLocal(RECIPE_DRAFT_KEY, recipeHasContent() ? recipeForm : null);
-    else if (currentTab === 'reads') writeLocal(ARTICLE_DRAFT_KEY, articleHasContent() ? articleForm : null);
-    else saveEditor();
-    // A green check, not the drafts folder: "saved" is a state, the folder
-    // is the place drafts are kept.
-    const check = ph(CheckIcon, 13);
-    check.classList.add('mono-saved-check');
-    savedEl.replaceChildren(check, document.createTextNode('Saved'));
+    const ok =
+      currentTab === 'recipes'
+        ? writeLocal(RECIPE_DRAFT_KEY, recipeHasContent() ? recipeForm : null)
+        : currentTab === 'reads'
+          ? writeLocal(ARTICLE_DRAFT_KEY, articleHasContent() ? articleForm : null)
+          : saveEditor();
+    if (ok) {
+      // A green check, not the drafts folder: "saved" is a state, the folder
+      // is the place drafts are kept.
+      const check = ph(CheckIcon, 13);
+      check.classList.add('mono-saved-check');
+      savedEl.replaceChildren(check, document.createTextNode('Saved'));
+    } else {
+      savedEl.textContent = 'Could not save';
+    }
     paintDraftsCount();
     if (page.querySelector('.compose-drafts-pane')) paintDraftsPane();
+    return ok;
   }
 
   /** The editor's draft (a note or a poll) to the device. */
-  function saveEditor() {
+  function saveEditor(): boolean {
     const r = writeDraft(loadDrafts(), loadBlanks(), activeId, noteFields(), Date.now());
     activeId = r.id;
-    storeDrafts(r.all, r.blanks);
+    return storeDrafts(r.all, r.blanks);
+  }
+
+  /** Record a dirty parked draft before leaving the current tab or draft. */
+  function parkCurrentDraft(): boolean {
+    const hadContent = currentTabHasContent();
+    const ok = saveNow();
+    if (tabDirty && hadContent) {
+      parkedDirtyHasContent = true;
+      if (!ok) parkedSaveFailed = true;
+    }
+    tabDirty = false;
+    return ok;
   }
 
   /** Put a draft (or nothing) in the editor, as the one being written. */
@@ -669,8 +835,13 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     activeId = id;
     editorApi.setText(d ? d.text : '');
     media.length = 0;
-    if (d && d.kind === 'note') media.push(...(d.media as { url: string; isVideo?: boolean }[]));
+    if (d && d.kind === 'note') {
+      media.push(...(d.media as { url: string; isVideo?: boolean }[]));
+      for (const m of media) if (m) dockSeen.add(m);
+    }
     pollDraft = d && d.poll ? JSON.parse(JSON.stringify(d.poll)) : null;
+    tabDirty = false;
+    clearRepeatAsked();
     renderThumbs();
     pollEditor.paint();
     refreshPostState();
@@ -682,7 +853,12 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
    *  kind's most recent, else a blank one. */
   function swapEditorTo(tab: EditorTab) {
     if (tab === editorTab) return;
-    saveEditor();
+    const hadContent = draftHasContent(noteFields());
+    const ok = saveEditor();
+    if (tabDirty && hadContent) {
+      parkedDirtyHasContent = true;
+      if (!ok) parkedSaveFailed = true;
+    }
     parked[editorTab] = activeId;
     editorTab = tab;
     const id = parked[tab];
@@ -690,6 +866,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   }
 
   function draftSaveSoon() {
+    tabDirty = true;
+    clearRepeatAsked();
     if (draftTimer) clearTimeout(draftTimer);
     draftTimer = setTimeout(saveNow, 600);
   }
@@ -720,7 +898,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
 
   /** Put a saved note or poll in the editor, as the draft being written. */
   function openDraft(d: ComposerDraft) {
-    saveNow(); // the one on screen stays saved, as its own draft
+    parkCurrentDraft(); // the one on screen stays saved, as its own draft
     const tab: EditorTab = d.kind === 'poll' ? 'polls' : 'notes';
     if (tab !== editorTab) {
       saveEditor();
@@ -733,7 +911,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
 
   /** A fresh note, or a fresh poll on Polls: the one on screen is kept. */
   function startNewDraft() {
-    saveNow();
+    parkCurrentDraft();
     const tab: EditorTab = currentTab === 'polls' ? 'polls' : 'notes';
     swapEditorTo(tab);
     saveEditor();
@@ -756,6 +934,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   function closeDraftsPane() {
     page.querySelector('.compose-drafts-pane')?.remove();
     page.querySelector('.compose-sheet')?.classList.remove('mono-drafts-open');
+    syncDockState();
   }
 
   function renderDraftsPane() {
@@ -828,8 +1007,14 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
 
     const list = document.createElement('div');
     list.className = 'mono-drafts-list';
+    const addHeading = (text: string) => {
+      const h = document.createElement('h3');
+      h.className = 'mono-drafts-heading';
+      h.textContent = text;
+      list.appendChild(h);
+    };
     const row = (
-      label: string, snippet: string, at: number, state: 'synced' | 'pending' | 'device',
+      label: string, snippet: string, at: number, state: 'synced' | 'stale' | 'pending' | 'device',
       key: string, onOpen: () => void, onDelete: () => void, current: boolean, onRelays = false
     ) => {
       const item = document.createElement('div');
@@ -849,12 +1034,19 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         // too small to read at this size.
         state === 'synced'
           ? ph(CloudCheckIcon, 14, 'fill')
-          : state === 'pending'
+          : state === 'stale' || state === 'pending'
             ? ph(CloudArrowUpIcon, 14, 'fill')
             : ph(DeviceMobileIcon, 14);
       cloud.classList.add('mono-draft-cloud', `is-${state}`);
       cloud.title =
-        state === 'synced' ? 'On your relays' : state === 'pending' ? 'Goes to your relays when the composer closes' : 'On this device only';
+        state === 'synced'
+          ? 'On your relays'
+          : state === 'stale'
+            ? 'Changed since you saved it to your relays'
+            : state === 'pending'
+              ? 'Goes to your relays when the composer closes'
+              : 'In this browser only';
+      cloud.setAttribute('aria-label', cloud.title);
       meta.append(document.createTextNode(relTime(at)), cloud);
       top.append(kind, meta);
       const snip = document.createElement('span');
@@ -900,12 +1092,28 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       list.appendChild(item);
     };
 
-    for (const d of notes) {
-      const state = !me() ? 'device' : d.relay && d.relay.sum === contentSum(d) ? 'synced' : 'pending';
+    const signedIn = !!me();
+    const browserNotes = notes.filter((d) => !signedIn || !d.relay);
+    const relayNotes = signedIn ? notes.filter((d) => !!d.relay) : [];
+
+    const addNoteRow = (d: ComposerDraft) => {
+      const state: 'synced' | 'stale' | 'pending' | 'device' = !signedIn
+        ? 'device'
+        : d.relay
+          ? d.relay.sum === contentSum(d)
+            ? 'synced'
+            : 'stale'
+          : 'pending';
       row(
-        d.kind === 'poll' ? 'Poll' : 'Note', d.text || (d.poll ? d.poll.options.filter(Boolean).join(' / ') : ''),
-        d.updatedAt, state, d.id,
-        () => { openDraft(d); closeDraftsPane(); },
+        d.kind === 'poll' ? 'Poll' : 'Note',
+        d.text || (d.poll ? d.poll.options.filter(Boolean).join(' / ') : ''),
+        d.updatedAt,
+        state,
+        d.id,
+        () => {
+          openDraft(d);
+          closeDraftsPane();
+        },
         () => {
           const r = removeDraft(loadDrafts(), loadBlanks(), d.id);
           storeDrafts(r.all, r.blanks);
@@ -920,19 +1128,36 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
           if (me()) void syncDrafts(); // the relay copy goes now, not at close
         },
         d.id === activeId,
-        !!me() && !!d.relay
+        signedIn && !!d.relay
       );
+    };
+
+    if (browserNotes.length || locals.length) {
+      addHeading('In this browser');
+      for (const d of browserNotes) addNoteRow(d);
+      for (const l of locals) {
+        row(
+          l.label,
+          l.snippet,
+          l.at,
+          'device',
+          `local:${l.tab}`,
+          () => {
+            setPane(l.tab);
+            closeDraftsPane();
+          },
+          () => {
+            writeLocal(l.tab === 'recipes' ? RECIPE_DRAFT_KEY : ARTICLE_DRAFT_KEY, null);
+            paintDraftsCount();
+            paintDraftsPane();
+          },
+          false
+        );
+      }
     }
-    for (const l of locals) {
-      row(l.label, l.snippet, l.at, 'device', `local:${l.tab}`,
-        () => { setPane(l.tab); closeDraftsPane(); },
-        () => {
-          writeLocal(l.tab === 'recipes' ? RECIPE_DRAFT_KEY : ARTICLE_DRAFT_KEY, null);
-          paintDraftsCount();
-          paintDraftsPane();
-        },
-        false
-      );
+    if (relayNotes.length) {
+      addHeading('On your relays');
+      for (const d of relayNotes) addNoteRow(d);
     }
     pane.append(list, backButton());
   }
@@ -1204,6 +1429,41 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     // is out of place: moving a node blurs it, and the autosave repaints the
     // strip mid-sentence.
     if (altRow && thumbsEl.nextElementSibling !== altRow) thumbsEl.after(altRow);
+    paintDockStrip();
+  }
+
+  /** Compact 44px strip inside the sticky footer when the full strip is below view. */
+  function paintDockStrip() {
+    syncDockState();
+    dockStripEl.replaceChildren();
+    const stripShowing = footEl.classList.contains('has-dock-strip');
+    for (const m of media) {
+      if (!m || (!m.quote && !m.url && !(m as { file?: unknown }).file)) continue;
+      const tile = document.createElement('span');
+      tile.className = 'mono-dock-tile' + (m.quote ? ' is-quote' : '');
+      if (m.quote) {
+        tile.textContent = '\u201C';
+      } else if (m.isVideo) {
+        tile.append(SidecarCore.videoThumbCover(m.url || ''));
+      } else {
+        const img = document.createElement('img');
+        img.referrerPolicy = 'no-referrer';
+        img.alt = '';
+        img.draggable = false;
+        const fillStaged = (SidecarCore as Record<string, unknown>).fillStagedThumb as
+          | ((img: HTMLImageElement, cell: HTMLElement | null, item: unknown) => boolean)
+          | undefined;
+        if ((!fillStaged || !fillStaged(img, null, m)) && m.url) img.src = m.url;
+        tile.append(img);
+      }
+      if (stripShowing && !dockSeen.has(m)) tile.classList.add('is-new');
+      dockSeen.add(m);
+      tile.addEventListener('click', () => {
+        const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        thumbsEl.scrollIntoView({ block: 'center', behavior: reduced ? 'auto' : 'smooth' });
+      });
+      dockStripEl.append(tile);
+    }
   }
 
   // The strip's placeholders while files go up: one striped cell per file,
@@ -1320,6 +1580,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   // Nothing is signed until the count runs out: a canceled post never
   // reaches the signer.
   let countdownRaf: number | null = null;
+  let checkingPost = false;
+  let pendingFingerprint = '';
 
   function postValidation(): string | null {
     if (currentTab !== 'notes' && currentTab !== 'polls')
@@ -1329,12 +1591,13 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     return null;
   }
 
-  function onPost() {
-    if (posting) return;
+  async function onPost() {
+    if (posting || checkingPost) return;
+    if (repeatAsked !== null && Date.now() < repeatHoldUntil) return;
     if (countdownRaf !== null) {
       // Pressing the filling bar is "Post now".
       stopCountdown();
-      void publishNow();
+      void publishNow(pendingFingerprint);
       return;
     }
     const problem = postValidation();
@@ -1342,10 +1605,44 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       errEl.textContent = problem;
       return;
     }
+    // An http:// link holds the first press (createHttpOffer); the next posts it as is.
+    if (editorApi.holdForHttp(postLabelText())) return;
+    // Ask once before posting the same note again within 15 minutes.
+    checkingPost = true;
+    let fp = '';
+    try {
+      fp = await SidecarCore.postFingerprint(
+        me(),
+        { text: editorApi.getText(), media, poll: currentTab === 'polls' ? pollDraft : null },
+        null
+      );
+    } catch {
+      fp = '';
+    } finally {
+      checkingPost = false;
+    }
+    if (fp && repeatAsked !== fp) {
+      const at = recentlyPostedAt(fp);
+      if (at) {
+        repeatAsked = fp;
+        repeatHoldUntil = Date.now() + REPEAT_HOLD_MS;
+        postLabel.textContent = postLabelText();
+        refreshPostState();
+        if (repeatHoldTimer) clearTimeout(repeatHoldTimer);
+        repeatHoldTimer = setTimeout(() => {
+          repeatHoldTimer = null;
+          refreshPostState();
+        }, REPEAT_HOLD_MS + 20);
+        errEl.textContent = `You posted this ${SidecarCore.relTime(at)}.`;
+        return;
+      }
+    }
+    pendingFingerprint = fp;
+    clearRepeatAsked();
     errEl.textContent = '';
     const settings = get(timerSettings);
     if (settings.postCountdownEnabled && settings.postCountdownSecs > 0) startCountdown(settings.postCountdownSecs);
-    else void publishNow();
+    else void publishNow(fp);
   }
 
   function startCountdown(secs: number) {
@@ -1358,7 +1655,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       postLabel.textContent = `Post now (${Math.ceil(remaining)}s)`;
       if (remaining <= 0) {
         stopCountdown();
-        void publishNow();
+        void publishNow(pendingFingerprint);
         return;
       }
       countdownRaf = requestAnimationFrame(tick);
@@ -1377,7 +1674,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     refreshPostState();
   }
 
-  async function publishNow() {
+  async function publishNow(fingerprint = '') {
     const problem = postValidation();
     if (problem) {
       errEl.textContent = problem;
@@ -1398,7 +1695,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     errEl.textContent = '';
     const nowSecs = Math.floor(Date.now() / 1000);
     // A bare npub/nevent becomes its nostr: form first, so it tags and
-    // renders as a reference (Sidecar does the same before every post).
+    // renders as a reference.
     const text = SidecarCore.linkBareRefs(composer.serializeEditor(editorApi.editor), deps.NT);
     // What the text tags: a p per person mentioned or quoted, a q per quoted
     // note (including a quote that sits in the attachments), a t per hashtag.
@@ -1424,12 +1721,12 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       ]
     };
     if (powBits !== null) {
-      handOffToMiner(template, powBits, asPoll);
+      handOffToMiner(template, powBits, asPoll, fingerprint);
       return;
     }
     try {
       const signed = (await signAuth(template)) as SidecarEvent;
-      await actuallyPublish(signed);
+      await actuallyPublish(signed, fingerprint);
     } catch (e) {
       errEl.textContent = String((e as Error).message || e);
       posting = false;
@@ -1446,7 +1743,12 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   // signature covers the id; signed exactly as mined (the host signs the
   // event as built). The draft goes only once the relays have the note: a
   // stopped mine or a failed publish leaves it to open again.
-  function handOffToMiner(template: Record<string, unknown>, bits: number, wasPoll: boolean) {
+  function handOffToMiner(
+    template: Record<string, unknown>,
+    bits: number,
+    wasPoll: boolean,
+    fingerprint: string
+  ) {
     if (draftTimer) {
       clearTimeout(draftTimer);
       draftTimer = null;
@@ -1464,19 +1766,25 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       if (currentTab === 'polls') setPane('polls');
     }
     savedEl.textContent = '';
+    tabDirty = false;
+    clearRepeatAsked();
     posting = false;
     postLabel.textContent = postLabelText();
     refreshPostState();
     paintDraftsCount();
-    void mineAndPost(template, bits, draftId, wasPoll);
-    if (opts.onClose) opts.onClose();
+    void mineAndPost(template, bits, draftId, wasPoll, fingerprint);
+    if (opts.onClose) {
+      closedByPost = true;
+      opts.onClose();
+    }
   }
 
   async function mineAndPost(
     template: Record<string, unknown>,
     bits: number,
     draftId: string | null,
-    wasPoll: boolean
+    wasPoll: boolean,
+    fingerprint: string
   ) {
     startMiningOp(bits, powCancel);
     let signed: SidecarEvent;
@@ -1513,6 +1821,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         showToast('error', 'No relay accepted it. Your draft is saved.');
         return;
       }
+      rememberPosted(fingerprint);
       if (draftId) {
         const r = removeDraft(loadDrafts(), loadBlanks(), draftId);
         storeDrafts(r.all, r.blanks);
@@ -1531,7 +1840,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     }
   }
 
-  async function actuallyPublish(signed: SidecarEvent) {
+  async function actuallyPublish(signed: SidecarEvent, fingerprint = '') {
     postLabel.textContent = 'Posting…';
     try {
       const report = await doPublish(signed);
@@ -1539,6 +1848,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         errEl.textContent = 'No relay accepted it. It is still saved as a draft.';
         return;
       }
+      rememberPosted(fingerprint);
       // Posted: the draft is done. Removed here and its relay copy blanked
       // now, before the editor is cleared, so the clearing writes nothing.
       if (draftTimer) {
@@ -1556,6 +1866,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       renderThumbs();
       paintDraftsCount();
       savedEl.textContent = '';
+      tabDirty = false;
+      clearRepeatAsked();
       const wasPoll = !!pollDraft;
       if (pollDraft) {
         pollDraft = null;
@@ -1566,6 +1878,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         // Posted: the composer's job is done, so it goes, and the word that
         // it went out stays on the page behind it.
         showToast('success', `${wasPoll ? 'Poll posted' : 'Posted'}. ${sent}`);
+        closedByPost = true;
         opts.onClose();
         return;
       }
@@ -1589,10 +1902,15 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     },
     onAttachUrl: (url: string) => {
       SidecarCore.removeUrlFromEditor(editorApi.editor, url);
-      if (!media.some((m) => m && m.url === url)) SidecarCore.addMedia(media, { url, isVideo: false });
+      if (!media.some((m) => m && m.url === url)) {
+        SidecarCore.addMedia(media, { url, isVideo: SidecarCore.urlIsVideo(url) });
+      }
       editorApi.sync();
       renderThumbs();
       draftSaveSoon();
+    },
+    onNotice: (msg: string) => {
+      if (msg) showToast('error', msg);
     },
     onFiles: (files: File[]) => {
       const uploadable = files.filter(
@@ -2047,10 +2365,14 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     if (currentTab === 'reads') {
       const words = (articleForm.body.match(/\S+/g) || []).length;
       countEl.textContent = `${words} words · ${Math.max(1, Math.ceil(words / 220))} min read`;
+      dockCountEl.textContent = '';
     } else if (currentTab === 'notes' || currentTab === 'polls') {
-      countEl.textContent = `${editorApi.getText().length}`;
+      const len = String(editorApi.getText().length);
+      countEl.textContent = len;
+      dockCountEl.textContent = currentTab === 'notes' ? len : '';
     } else {
       countEl.textContent = '';
+      dockCountEl.textContent = '';
     }
   }
 
@@ -2084,6 +2406,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         preview.appendChild(note);
       }
       slotEl.appendChild(preview);
+      syncDockState();
       return;
     }
     setPane(currentTab, true);
@@ -2101,8 +2424,10 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   // one flushes pending updates) — reported first, that answer ran in the
   // middle of the build and the recipe form was drawn twice.
   function setPane(tab: MonoTab, keepPreview = false) {
-    // A save still waiting belongs to the tab being left: write it first.
-    if (draftTimer) saveNow();
+    // A save still waiting (or dirty content on the tab being left) is
+    // written before switching away.
+    if (tab !== currentTab) parkCurrentDraft();
+    else if (draftTimer) saveNow();
     paintPane(tab, keepPreview);
     opts.onTabChange?.(tab);
   }
@@ -2117,6 +2442,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       b.classList.toggle('active', b.dataset.tab === tab);
     });
     if (countdownRaf !== null) stopCountdown();
+    clearRepeatAsked();
     relayPopover.hidden = true;
     errEl.textContent = '';
     postLabel.textContent = postLabelText();
@@ -2142,16 +2468,19 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       }
       editorApi.focus();
       refreshPostState();
+      syncDockState();
       return;
     }
     if (tab === 'recipes') {
       slotEl.appendChild(buildRecipePane());
       postBtn.disabled = false;
+      syncDockState();
       return;
     }
     if (tab === 'reads') {
       slotEl.appendChild(buildReadsPane());
       postBtn.disabled = false;
+      syncDockState();
       return;
     }
   }
@@ -2176,11 +2505,12 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     }
     const hasBody = !!editorApi.getText().trim() || media.length > 0;
     const pollOk = currentTab !== 'polls' || !pollDraft || SidecarCore.pollDraftIsPostable(pollDraft);
+    const repeatHold = repeatAsked !== null && Date.now() < repeatHoldUntil;
     // A post sent mid-upload would leave the file behind.
-    postBtn.disabled = posting || uploadsInFlight > 0 || !hasBody || !pollOk;
+    postBtn.disabled = posting || uploadsInFlight > 0 || !hasBody || !pollOk || repeatHold;
   }
 
-  postBtn.addEventListener('click', () => onPost());
+  postBtn.addEventListener('click', () => void onPost());
   cancelBtn.addEventListener('click', () => stopCountdown());
 
   // ── drafts button + pane ─────────────────────────────────────
@@ -2208,14 +2538,119 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     applyAvatar(el('avatar'), profile);
   })();
 
-  // The dialog's bottom padding, for the sticky footer to hang over (it
-  // differs on phones, where the safe area is added to it).
+  // ── sticky footer, compact dock strip, and caret clearance ───
   const dialogEl = root.closest('dialog');
-  const readDialogPad = () => {
-    if (dialogEl) root.style.setProperty('--mono-pad-b', getComputedStyle(dialogEl).paddingBottom);
+  const scrollRoot: HTMLElement | null = opts.inModal
+    ? dialogEl
+    : (root.closest('#app-scroll') as HTMLElement | null);
+  let thumbsIntersecting = true;
+  let caretTimer: ReturnType<typeof setTimeout> | null = null;
+  let dockRaf: number | null = null;
+
+  function readLayoutMetrics() {
+    if (dialogEl) {
+      const cs = getComputedStyle(dialogEl);
+      root.style.setProperty('--mono-pad-b', cs.paddingBottom);
+      root.style.setProperty('--mono-card-r', cs.borderTopLeftRadius);
+    } else {
+      const cs = getComputedStyle(sheetEl);
+      root.style.setProperty('--mono-sheet-pad-x', cs.paddingLeft);
+      root.style.setProperty('--mono-sheet-pad-b', cs.paddingBottom);
+      root.style.setProperty('--mono-card-r', cs.borderTopLeftRadius);
+    }
+  }
+
+  function syncDockState() {
+    const notesActive =
+      currentTab === 'notes' && !showPreview && !page.querySelector('.compose-drafts-pane');
+    if (!notesActive) {
+      footEl.classList.remove('is-docked', 'has-dock-strip');
+      return;
+    }
+    const footRect = footEl.getBoundingClientRect();
+    const sentinelRect = footSentinelEl.getBoundingClientRect();
+    const docked = footRect.height > 0 && sentinelRect.top > footRect.bottom + 2;
+    footEl.classList.toggle('is-docked', docked);
+
+    let showStrip = false;
+    if (media.length > 0 && footRect.height > 0) {
+      const thumbsRect = thumbsEl.getBoundingClientRect();
+      const rootBottom = scrollRoot ? scrollRoot.getBoundingClientRect().bottom : window.innerHeight;
+      const belowViewport = !thumbsIntersecting && thumbsRect.top >= rootBottom - 2;
+      const behindFooter = docked && thumbsRect.top >= footRect.top - 4;
+      showStrip = belowViewport || behindFooter;
+    }
+    footEl.classList.toggle('has-dock-strip', showStrip);
+  }
+
+  // Keep the line being typed above the sticky footer: browsers only scroll
+  // the caret clear of the scrollport edge, not past a sticky bar inside it.
+  function keepCaretClear() {
+    if (currentTab !== 'notes' || showPreview || !footEl.classList.contains('is-docked')) return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || !sel.isCollapsed) return;
+    if (!editorApi.editor.contains(sel.anchorNode)) return;
+    const range = sel.getRangeAt(0);
+    let r = range.getBoundingClientRect();
+    if (!r.height) {
+      const n = range.startContainer;
+      const node =
+        n.nodeType === 1
+          ? (n.childNodes[range.startOffset]?.nodeType === 1
+              ? (n.childNodes[range.startOffset] as Element)
+              : (n as Element))
+          : n.parentElement;
+      if (node) r = node.getBoundingClientRect();
+    }
+    if (!r.height) return;
+    const limit = footEl.getBoundingClientRect().top - 12;
+    if (r.bottom > limit) {
+      const delta = Math.ceil(r.bottom - limit);
+      if (scrollRoot) scrollRoot.scrollBy(0, delta);
+      else window.scrollBy(0, delta);
+    }
+  }
+
+  const onResize = () => {
+    readLayoutMetrics();
+    syncDockState();
   };
-  readDialogPad();
-  window.addEventListener('resize', readDialogPad);
+  const onScroll = () => syncDockState();
+  const onSelectionChange = () => {
+    if (caretTimer) clearTimeout(caretTimer);
+    caretTimer = setTimeout(keepCaretClear, 0);
+  };
+  const scrollTarget: HTMLElement | Window = scrollRoot || window;
+  readLayoutMetrics();
+  window.addEventListener('resize', onResize);
+  scrollTarget.addEventListener('scroll', onScroll, { passive: true });
+  document.addEventListener('selectionchange', onSelectionChange);
+
+  const thumbsObserver =
+    typeof IntersectionObserver !== 'undefined'
+      ? new IntersectionObserver(
+          (entries) => {
+            const entry = entries[entries.length - 1];
+            if (entry) thumbsIntersecting = entry.isIntersecting;
+            syncDockState();
+          },
+          { root: scrollRoot, threshold: 0 }
+        )
+      : null;
+  thumbsObserver?.observe(thumbsEl);
+
+  const sheetObserver =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+          if (dockRaf !== null) return;
+          dockRaf = requestAnimationFrame(() => {
+            dockRaf = null;
+            syncDockState();
+            keepCaretClear();
+          });
+        })
+      : null;
+  sheetObserver?.observe(sheetEl);
 
   // ── boot ─────────────────────────────────────────────────────
   restoreSavedDraft();
@@ -2226,20 +2661,35 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   // phone backgrounded it) goes up now, and the relays' drafts come in.
   if (me()) void syncDrafts();
   paintDraftsCount();
+  syncDockState();
 
   return {
     destroy() {
       // Closing is the push: what is on screen is saved, then what changed
       // goes to the relays (the sync outlives the composer).
-      saveNow();
+      if (!closedByPost) {
+        const hadDraft = currentTabHasContent() || parkedDirtyHasContent;
+        const ok = saveNow();
+        if (hadDraft) {
+          if (ok && !parkedSaveFailed) showToast('success', 'Draft saved');
+          else showToast('error', 'Could not save the draft');
+        }
+      }
       // Send only: the next open reads the relays, and every read can mean
       // signer requests.
       if (me()) void draftSync.sync({ pull: false });
       if (countdownRaf !== null) cancelAnimationFrame(countdownRaf);
+      if (repeatHoldTimer) clearTimeout(repeatHoldTimer);
+      if (caretTimer) clearTimeout(caretTimer);
+      if (dockRaf !== null) cancelAnimationFrame(dockRaf);
+      thumbsObserver?.disconnect();
+      sheetObserver?.disconnect();
+      scrollTarget.removeEventListener('scroll', onScroll);
+      document.removeEventListener('selectionchange', onSelectionChange);
       unsubTimer();
       unsubPow();
       releaseGifRoute();
-      window.removeEventListener('resize', readDialogPad);
+      window.removeEventListener('resize', onResize);
       mountedIcons.splice(0).forEach((c) => c.$destroy());
       root.remove();
       styleEl.remove();
