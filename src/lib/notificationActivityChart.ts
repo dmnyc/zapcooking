@@ -106,32 +106,40 @@ export const VIEW_H = 92;
 const PAD_TOP = 10;
 const PAD_BOTTOM = 20;
 const PAD_RIGHT = 10;
-const PLOT_H = VIEW_H - PAD_TOP - PAD_BOTTOM;
-const BASELINE_Y = PAD_TOP + PLOT_H;
 const HOUR_MS = 3600 * 1000;
 
 /** The narrowest the chart is laid out at; narrower, it scales down. */
 export const MIN_VIEW_W = 280;
 
+/** The shortest drawing that still leaves a plot between the labels. */
+export const MIN_VIEW_H = 60;
+
 /**
  * @param viewW the drawing's width in user units. The web card passes its rendered width so
  * one unit is one pixel and labels and strokes keep their size however wide the card is;
  * the default is Sidecar's 360.
+ * @param viewH the drawing's height; the default is Sidecar's 92. The right rail draws taller.
  */
-export function chartLayout(yMax: number, viewW: number = VIEW_W): ChartLayout {
+export function chartLayout(
+  yMax: number,
+  viewW: number = VIEW_W,
+  viewH: number = VIEW_H
+): ChartLayout {
   const w = Number.isFinite(viewW) ? Math.max(MIN_VIEW_W, Math.round(viewW)) : VIEW_W;
+  const h = Number.isFinite(viewH) ? Math.max(MIN_VIEW_H, Math.round(viewH)) : VIEW_H;
+  const plotH = h - PAD_TOP - PAD_BOTTOM;
   const padLeft = yMax >= 100 ? 30 : 24;
   const plotW = w - padLeft - PAD_RIGHT;
   return {
     viewW: w,
-    viewH: VIEW_H,
+    viewH: h,
     padLeft,
     padRight: PAD_RIGHT,
     padTop: PAD_TOP,
     padBottom: PAD_BOTTOM,
     plotW,
-    plotH: PLOT_H,
-    baselineY: BASELINE_Y
+    plotH,
+    baselineY: PAD_TOP + plotH
   };
 }
 

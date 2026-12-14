@@ -55,6 +55,8 @@
   export let mode: ActivityChartMode;
   /** Where each series' week stops being complete; a count before it is "at least". */
   export let horizon: ActivityHorizon = {};
+  /** The plot's height in pixels: Sidecar's 92 above the list, taller in the right rail. */
+  export let height: number = VIEW_H;
 
   interface SeriesModel {
     series: ActivitySeries;
@@ -104,14 +106,15 @@
     marks: ActivityHorizon,
     at: number,
     period: ActivityPeriod,
-    width: number
+    width: number,
+    tall: number
   ): ChartModel {
     const series = buildChartSeries(items, tab, period, at);
     const keys = chartSeriesKeys(tab);
     let maxCount = 0;
     for (const key of keys) maxCount = Math.max(maxCount, series[key]!.maxCount);
     const { yMax, ticks } = computeYTicks(maxCount);
-    const layout = chartLayout(yMax, width);
+    const layout = chartLayout(yMax, width, tall);
     const byKey: ChartModel['byKey'] = {};
     let empty = true;
     for (const key of keys) {
@@ -175,7 +178,7 @@
   $: open = $activityChartPrefs.open;
   // Drawn one unit to a pixel, so the axis text and lines keep their size on a wide card.
   let svgWidth = VIEW_W;
-  $: model = buildModel(notifications, mode, horizon, nowSec, period, svgWidth);
+  $: model = buildModel(notifications, mode, horizon, nowSec, period, svgWidth, height);
   $: lead = model.byKey[model.keys[0]]!;
   $: view = summarize(model, mode, period);
   // The week's history feeds every tab's chart; one fetch, gated by its own TTL.
@@ -298,7 +301,7 @@
 
         <svg
           class="activity-chart-svg"
-          viewBox="0 0 {model.layout.viewW} {VIEW_H}"
+          viewBox="0 0 {model.layout.viewW} {model.layout.viewH}"
           role="img"
           aria-label={view.label}
           bind:this={svgEl}
@@ -378,7 +381,7 @@
             <text
               class="activity-axis-label activity-x-label"
               x={pt.x}
-              y={VIEW_H - 4}
+              y={model.layout.viewH - 4}
               text-anchor={idx === 0 ? 'start' : idx === last ? 'end' : 'middle'}>{pt.label}</text
             >
           {/each}

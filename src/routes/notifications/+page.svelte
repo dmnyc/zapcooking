@@ -198,6 +198,8 @@
   // appears at the same width); below that it sits above the list. One card either way.
   const RAIL_QUERY = '(min-width: 1440px)';
   let chartInRail = false;
+  // In the rail the card has the height to spare that it lacks above the list.
+  const RAIL_CHART_HEIGHT = 160;
   onMount(() => {
     const mq = window.matchMedia(RAIL_QUERY);
     const sync = () => (chartInRail = mq.matches);
@@ -1012,6 +1014,7 @@
           notifications={chartItems}
           mode={activeTab}
           horizon={$activityHistory?.horizon ?? {}}
+          height={RAIL_CHART_HEIGHT}
         />
       </div>
     </RightRail>
@@ -1025,9 +1028,15 @@
     display: flex;
     gap: 2rem;
   }
-  /* Line the card's bar up with the page title, below the list's py-8. */
-  .notif-rail-chart {
-    padding-top: 1rem;
+  /* Line the rail up with the list: its ACTIVITY label level with the first date heading
+     ("Today"), the card's top edge level with the first row. The offset sits on the rail
+     itself, outside the sticky column, so the card pins near the top once scrolled. It is
+     the title and tabs above the list, which are the same on every tab. */
+  .notif-columns > :global(.right-rail) {
+    padding-top: 8.125rem;
+  }
+  .notif-rail-chart :global(.activity-chart-slot.open) {
+    margin-top: 0.25rem;
   }
   .scrollbar-hide {
     -ms-overflow-style: none;
