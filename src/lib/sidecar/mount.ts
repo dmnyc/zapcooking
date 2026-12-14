@@ -600,9 +600,9 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     .compose-sheet:not([data-tab="notes"]) .compose-media-note { display: none; }
     /* Memeify overlay mounts on document.body (outside the transformed modal
        dialog) and joins this @scope via .meme-overlay. Because @scope implicitly
-       matches plain selectors like `.modal-overlay` only against descendants of
-       the scope root, the root `.meme-overlay` itself must receive the fixed
-       overlay layout via `:scope`. `position: fixed` + `z-index: 10000` with
+       matches plain selectors like '.modal-overlay' only against descendants of
+       the scope root, the root '.meme-overlay' itself must receive the fixed
+       overlay layout via ':scope'. 'position: fixed' + 'z-index: 10000' with
        later DOM order stacks above Modal.svelte (10000) and below toasts (10001). */
     :scope.modal-overlay.meme-overlay {
       position: fixed;

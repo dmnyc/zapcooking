@@ -1,6 +1,27 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
+import ts from 'typescript';
 import { isScrollbarStyling, scopeStylesheet, topLevelStatements } from './scopeCss';
+
+/** The composer's own CSS, as the string mount.ts injects (found by the
+ *  TypeScript parser, so it is exactly what runs). */
+function monoCss(): string {
+  const src = readFileSync(new URL('./mount.ts', import.meta.url), 'utf8');
+  const file = ts.createSourceFile('mount.ts', src, ts.ScriptTarget.Latest, true);
+  let found = '';
+  const visit = (node: ts.Node) => {
+    if (
+      !found &&
+      (ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node)) &&
+      node.getText(file).includes('.mono-drafts + .mono-close')
+    ) {
+      found = node.getText(file);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
 
 const sidecarCss = readFileSync(
   new URL('../vendor/sidecar/sidecar-styles.css', import.meta.url),
@@ -96,12 +117,22 @@ describe('scopeStylesheet', () => {
       new URL('../vendor/sidecar/zapcooking-theme.css', import.meta.url),
       'utf8'
     );
-    const mountSrc = readFileSync(new URL('./mount.ts', import.meta.url), 'utf8');
     // Inside @scope (.mono-root, .meme-overlay), plain selectors only match
     // descendants of the scope root — the root itself needs :scope.
     expect(themeCss).toMatch(/:scope\.meme-overlay\b/);
-    expect(mountSrc).toMatch(
+    // Read as TypeScript, not as text: the rule must be inside the CSS
+    // string the composer injects. A backtick in a comment once ended that
+    // string early, so the rule sat in the file but never reached the page.
+    expect(monoCss()).toMatch(
       /:scope\.modal-overlay\.meme-overlay\s*\{[^}]*position:\s*fixed[^}]*inset:\s*0[^}]*z-index:\s*10000/s
     );
+  });
+
+  it('mount.ts parses cleanly, and the composer CSS string runs to its end', () => {
+    const src = readFileSync(new URL('./mount.ts', import.meta.url), 'utf8');
+    const out = ts.transpileModule(src, { reportDiagnostics: true, fileName: 'mount.ts' });
+    expect((out.diagnostics || []).map((d) => ts.flattenDiagnosticMessageText(d.messageText, '\n'))).toEqual([]);
+    // The last rules of the block are in the string, not stranded after it.
+    expect(monoCss()).toMatch(/@media \(max-width: 520px\)[^]*:scope\.meme-overlay \.meme-modal \.meme-foot/);
   });
 });
