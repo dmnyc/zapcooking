@@ -18,6 +18,7 @@
   let handle: Handle | null = null;
   let mounting = false;
   let mountError = '';
+  let modalSuspended = false;
 
   $: open = $monoComposerTab !== null;
   // `?dry=1` keeps a post off the relays, as on /compose.
@@ -46,6 +47,9 @@
         live,
         inModal: true,
         onClose: closeMonoComposer,
+        onModalSuspend: (suspended) => {
+          modalSuspended = suspended;
+        },
         // Switching tabs inside the composer keeps the store in step, so
         // reopening lands where you left it.
         onTabChange: (tab) => {
@@ -61,6 +65,7 @@
   }
 
   function unmount() {
+    modalSuspended = false;
     handle?.destroy();
     handle = null;
   }
@@ -71,7 +76,7 @@
 <!-- No Modal close button: the composer draws its own at the end of its
      head row, in the content column beside the drafts folder. Escape and
      the backdrop still close through Modal. -->
-<Modal bind:open cleanup={closeMonoComposer} noHeader wide fullScreenMobile>
+<Modal bind:open cleanup={closeMonoComposer} suspended={modalSuspended} noHeader wide fullScreenMobile>
   {#if mountError}
     <p class="mount-error" role="alert">The composer failed to load: {mountError}</p>
   {/if}

@@ -48,6 +48,16 @@ export type DraftKind = 'note' | 'poll';
 
 export interface DraftMedia {
   url?: string;
+  localId?: string;
+  sourceUrl?: string;
+  name?: string;
+  mime?: string;
+  size?: number;
+  width?: number;
+  height?: number;
+  dim?: string;
+  memed?: boolean;
+  memeRev?: number;
   quote?: string;
   isVideo?: boolean;
   alt?: string;
@@ -88,13 +98,18 @@ export function blankCutoff(b: BlankEntry): number {
   return Math.max(b.at || 0, b.queuedAt || 0);
 }
 
-// ── content ────────────────────────────────────────────────────────
+// ── content ──────────────────────────────────────────────────────
 
 const trimmed = (s: unknown) => (typeof s === 'string' ? s.trim() : '');
 
+/** True while any attachment is still staged locally in browser IndexedDB. */
+export function hasStagedMedia(media: DraftMedia[] | undefined): boolean {
+  return (media || []).some((m) => !!m && !!m.localId && !m.url);
+}
+
 export function draftHasContent(d: Pick<ComposerDraft, 'text' | 'media' | 'poll'>): boolean {
   if (trimmed(d.text)) return true;
-  if ((d.media || []).some((m) => m && (m.url || m.quote))) return true;
+  if ((d.media || []).some((m) => m && (m.url || m.quote || m.localId))) return true;
   return !!d.poll && d.poll.options.some((o) => trimmed(o));
 }
 
@@ -103,7 +118,15 @@ export function contentSum(d: Pick<ComposerDraft, 'kind' | 'text' | 'media' | 'p
   const src = JSON.stringify([
     d.kind,
     trimmed(d.text),
-    (d.media || []).map((m) => `${(m && (m.url || m.quote)) || ''}|${(m && m.alt) || ''}`),
+    (d.media || []).map((m) => {
+      const ref =
+        (m &&
+          (m.url ||
+            m.quote ||
+            (m.localId ? `local:${m.localId}${m.memeRev ? `:m${m.memeRev}` : ''}` : ''))) ||
+        '';
+      return `${ref}|${(m && m.alt) || ''}`;
+    }),
     d.poll ? [d.poll.options.map(trimmed), !!d.poll.multiple, d.poll.ends || null] : null
   ]);
   let h = 0x811c9dc5;
@@ -114,9 +137,11 @@ export function contentSum(d: Pick<ComposerDraft, 'kind' | 'text' | 'media' | 'p
   return h.toString(16);
 }
 
-/** Changed since its last push (or never pushed), and worth pushing. */
+/** Changed since its last push (or never pushed), and worth pushing.
+ *  A draft holding staged local pictures stays in this browser until its
+ *  pictures are uploaded (at Post or via "Upload media now"). */
 export function needsPush(d: ComposerDraft): boolean {
-  return draftHasContent(d) && (!d.relay || d.relay.sum !== contentSum(d));
+  return draftHasContent(d) && !hasStagedMedia(d.media) && (!d.relay || d.relay.sum !== contentSum(d));
 }
 
 export function newDraftId(nowMs: number, random: () => number = Math.random): string {
@@ -344,7 +369,7 @@ export function mergeRemote(
     const local = next[it.d];
     const sum = contentSum(it.fields);
     if (local) {
-      if (needsPush(local)) continue; // local edits win until they are pushed
+      if (needsPush(local) || hasStagedMedia(local.media)) continue; // local edits and staged pictures win until uploaded/pushed
       if (local.relay && local.relay.at >= it.at) continue;
     }
     next[it.d] = {
@@ -358,7 +383,7 @@ export function mergeRemote(
   return { all: next, blanks: nextBlanks };
 }
 
-// ── persistence ────────────────────────────────────────────────────
+// ── persistence ──────────────────────────────────────────────────
 
 function readJson<T>(key: string, fallback: T): T {
   try {
@@ -412,7 +437,7 @@ export function needsDecrypt(
   const queued = blanks[ev.d];
   if (queued && ev.at <= blankCutoff(queued)) return false;
   const local = all[ev.d];
-  if (local && (needsPush(local) || (local.relay && local.relay.at >= ev.at))) return false;
+  if (local && (needsPush(local) || hasStagedMedia(local.media) || (local.relay && local.relay.at >= ev.at))) return false;
   const was = seen[ev.d];
   if (was && was.at >= ev.at && (!was.retryAt || nowMs < was.retryAt)) return false;
   return true;
@@ -432,6 +457,27 @@ export function storeDrafts(all: DraftMap, blanks: BlankMap, who = scope): boole
 /** How many saved drafts an account has, read without loading the composer. */
 export function composerDraftCount(pubkey: string): number {
   return Object.values(loadDrafts(pubkey)).filter((d) => d && draftHasContent(d)).length;
+}
+
+/** Every saved draft across all account scopes in this browser (used to sweep
+ *  orphaned staged-media blobs without deleting another account's staged pictures). */
+export function loadAllScopedDrafts(): DraftMap {
+  const merged: DraftMap = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      if (key !== COMPOSER_DRAFTS_KEY && !key.startsWith(`${COMPOSER_DRAFTS_KEY}:`)) continue;
+      const raw = JSON.parse(localStorage.getItem(key) || 'null');
+      if (!raw || typeof raw !== 'object') continue;
+      for (const [id, d] of Object.entries(raw as DraftMap)) {
+        if (d && typeof d === 'object') merged[`${key}:${id}`] = d;
+      }
+    }
+  } catch {
+    /* storage blocked */
+  }
+  return merged;
 }
 
 // ── sync ───────────────────────────────────────────────────────────
