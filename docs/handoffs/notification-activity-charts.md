@@ -163,7 +163,7 @@ Branch `feat/notification-activity-charts`, from `upstream/main`.
 | `src/lib/notificationActivityPrefs.ts` | Period and open in `localStorage` (`zc_notification_activity_chart`) |
 | `src/lib/notificationStore.ts` | `visibleFrom` extracted from `visibleNotifications`; `parseNotification` and `buildSubscriptionRelaySet` exported |
 | `src/components/notifications/ActivityChart.svelte` | The card |
-| `src/routes/notifications/+page.svelte` | List left-aligned like the Community feed; the card in a `RightRail wide` from 1440px, above the list below that (one instance either way); pull-to-refresh forces the backfill |
+| `src/routes/notifications/+page.svelte` | List left-aligned like the Community feed; the card in a `RightRail wide` from 1440px, above the list below that (one instance either way), 160px tall there and lined up with the list's first heading and row; pull-to-refresh forces the backfill |
 | `src/lib/notificationActivity{Chart,History}.test.ts` | The test matrix |
 
 Differences from the plan below: the modules sit flat in `src/lib/` beside
