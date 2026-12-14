@@ -599,9 +599,22 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     .compose-sheet.mono-previewing .compose-media-note,
     .compose-sheet:not([data-tab="notes"]) .compose-media-note { display: none; }
     /* Memeify overlay mounts on document.body (outside the transformed modal
-       dialog) and joins this @scope via .meme-overlay. z-index 10000 with
+       dialog) and joins this @scope via .meme-overlay. Because @scope implicitly
+       matches plain selectors like `.modal-overlay` only against descendants of
+       the scope root, the root `.meme-overlay` itself must receive the fixed
+       overlay layout via `:scope`. `position: fixed` + `z-index: 10000` with
        later DOM order stacks above Modal.svelte (10000) and below toasts (10001). */
     :scope.modal-overlay.meme-overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 0, 12, 0.66);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+      box-sizing: border-box;
       z-index: 10000;
       font-family: var(--font-ui);
       color: var(--text);
@@ -611,8 +624,18 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       padding: 20px;
       gap: 12px;
     }
+    :scope.meme-overlay .meme-modal .meme-foot {
+      bottom: -20px;
+      margin: 2px -20px -20px;
+      padding: 10px 20px 20px;
+    }
     @media (max-width: 520px) {
       :scope.meme-overlay .modal.meme-modal { padding: 14px; gap: 10px; }
+      :scope.meme-overlay .meme-modal .meme-foot {
+        bottom: -14px;
+        margin: 2px -14px -14px;
+        padding: 10px 14px 14px;
+      }
     }
   `;
   // Defaults (:root, now :scope) land on both .mono-root and .meme-overlay;
@@ -3065,6 +3088,13 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       releaseGifRoute();
       window.removeEventListener('resize', onResize);
       mountedIcons.splice(0).forEach((c) => c.$destroy());
+      // Tear down any open Memeify overlay before removing its scoped stylesheet
+      // so programmatic unmount/navigation cannot strand an unstyled overlay.
+      for (const overlay of document.querySelectorAll<HTMLElement>('.modal-overlay.meme-overlay')) {
+        const closeBtn = overlay.querySelector<HTMLButtonElement>('.modal-x');
+        if (closeBtn) closeBtn.click();
+        if (overlay.isConnected) overlay.remove();
+      }
       root.remove();
       styleEl.remove();
     },

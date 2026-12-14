@@ -7,7 +7,9 @@
    read these.
    ============================================================ */
 
-[data-theme='zapcooking'] {
+[data-theme='zapcooking'],
+:scope[data-theme='zapcooking'],
+:scope.meme-overlay {
   color-scheme: dark;
 
   --font-display: 'Albert Sans', ui-sans-serif, system-ui, sans-serif;

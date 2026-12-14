@@ -90,4 +90,18 @@ describe('scopeStylesheet', () => {
       expect(existsSync(target), `missing font file: static/fonts/meme/${file}`).toBe(true);
     }
   });
+
+  it('targets the .meme-overlay @scope root itself for fixed positioning and Zap Cooking theme tokens', () => {
+    const themeCss = readFileSync(
+      new URL('../vendor/sidecar/zapcooking-theme.css', import.meta.url),
+      'utf8'
+    );
+    const mountSrc = readFileSync(new URL('./mount.ts', import.meta.url), 'utf8');
+    // Inside @scope (.mono-root, .meme-overlay), plain selectors only match
+    // descendants of the scope root — the root itself needs :scope.
+    expect(themeCss).toMatch(/:scope\.meme-overlay\b/);
+    expect(mountSrc).toMatch(
+      /:scope\.modal-overlay\.meme-overlay\s*\{[^}]*position:\s*fixed[^}]*inset:\s*0[^}]*z-index:\s*10000/s
+    );
+  });
 });
