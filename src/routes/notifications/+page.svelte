@@ -8,6 +8,11 @@
     type Notification
   } from '$lib/notificationStore';
   import { buildDisplayItems, type NotificationDisplayItem } from '$lib/groupedNotifications';
+  import {
+    activityHistory,
+    chartNotifications,
+    ensureActivityHistory7d
+  } from '$lib/notificationActivityHistory';
   import { isHellthread, stripMediaAndBech32 } from '$lib/notificationUtils';
   import { formatCompactTime } from '$lib/utils';
   import { goto } from '$app/navigation';
@@ -16,6 +21,7 @@
   import Avatar from '../../components/Avatar.svelte';
   import AvatarStack from '../../components/notifications/AvatarStack.svelte';
   import NotifText from '../../components/notifications/NotifText.svelte';
+  import ActivityChart from '../../components/notifications/ActivityChart.svelte';
   import CustomName from '../../components/CustomName.svelte';
   import { userPublickey, ndk } from '$lib/nostr';
   import { onMount } from 'svelte';
@@ -101,6 +107,8 @@
       const ndkInstance = get(ndk);
       if (ndkInstance) {
         subscribeToNotifications(ndkInstance, $userPublickey, true);
+        // The charts' own week is asked for afresh too, past its usual minute.
+        ensureActivityHistory7d(ndkInstance, $userPublickey, true).catch(() => {});
       }
     }
     await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -176,6 +184,13 @@
     if (activeTab === 'replies') return n.type === 'comment';
     if (activeTab === 'mentions') return n.type === 'mention' || n.type === 'comment';
     return true;
+  });
+
+  // The charts above the tabs count what the tab's list shows, so a reply into a known
+  // hellthread is left out of them exactly as it is left out of the list.
+  $: chartItems = $chartNotifications.filter((n) => {
+    const refId = getReferencedEventId(n);
+    return !(refId && hellthreadEventIds.has(refId));
   });
 
   // Build display items (grouped reactions / small zaps) from filtered notifications
@@ -793,6 +808,13 @@
           {/each}
         </div>
       </div>
+
+      <!-- Activity chart: one card, drawn for the tab you are on -->
+      <ActivityChart
+        notifications={chartItems}
+        mode={activeTab}
+        horizon={$activityHistory?.horizon ?? {}}
+      />
 
       {#if $visibleNotifications.length === 0 && $notificationsLoading}
       <div class="flex flex-col items-center text-center py-12 text-caption">
