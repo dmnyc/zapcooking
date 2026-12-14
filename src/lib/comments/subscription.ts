@@ -33,6 +33,7 @@ import type { NDKEvent, NDKSubscription } from '@nostr-dev-kit/ndk';
 import { writable, derived, type Readable, type Writable } from 'svelte/store';
 import { mutedPubkeys } from '$lib/muteListStore';
 import { createCommentFilter } from '$lib/commentFilters';
+import { judgeReplies, nspamHiddenAuthors } from '$lib/nspam/spamFilter';
 
 export interface CommentSubscriptionOptions {
   /**
@@ -96,28 +97,60 @@ export function createCommentSubscription(
   const filter = createCommentFilter(root);
   const subscription: NDKSubscription = ndk.subscribe(filter, { closeOnEose });
 
+  // Buffer arrivals so a busy thread's initial EOSE burst (or a burst of
+  // realtime replies) applies as ONE store update + sort instead of a
+  // growing-array copy + sort per event.
+  const BUFFER_FLUSH_MS = 200;
+  const pendingEvents: NDKEvent[] = [];
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function flushPending() {
+    flushTimer = null;
+    if (pendingEvents.length === 0) return;
+    const batch = pendingEvents.splice(0, pendingEvents.length);
+    // The batch joins its authors' bundles in the reply-spam judge; verdicts land
+    // reactively in `events` above, not by holding this flush open.
+    judgeReplies(batch);
+    rawEvents.update((list) => sortChronological([...list, ...batch]));
+  }
+
   subscription.on('event', (ev: NDKEvent) => {
     if (processedIds.has(ev.id)) return;
     processedIds.add(ev.id);
-    rawEvents.update((list) => sortChronological([...list, ev]));
+    pendingEvents.push(ev);
+    if (flushTimer === null) {
+      flushTimer = setTimeout(flushPending, BUFFER_FLUSH_MS);
+    }
   });
 
   subscription.on('eose', () => {
+    // Apply everything that arrived during the initial burst before
+    // flagging EOSE, so "eosed" implies the full history is in the store.
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushPending();
+    }
     eosedStore.set(true);
   });
 
-  const events: Readable<NDKEvent[]> = applyMuteFilter
-    ? derived([rawEvents, mutedPubkeys], ([$raw, $muted]) =>
-        $raw.filter((e) => {
-          const authorKey = e.author?.hexpubkey || e.pubkey;
-          return !authorKey || !$muted.has(authorKey);
-        })
-      )
-    : { subscribe: rawEvents.subscribe };
+  // Mutes are opt-in per surface (applyMuteFilter). The nspam verdicts are not:
+  // wherever replies render through this factory, an author the model has scored
+  // as a known spammer stays out of the list, reactively — hiding, not dropping,
+  // since the events remain in rawEvents and a later re-verdict brings them back.
+  const events: Readable<NDKEvent[]> = derived(
+    [rawEvents, mutedPubkeys, nspamHiddenAuthors],
+    ([$raw, $muted, $spamHidden]) =>
+      $raw.filter((e) => {
+        const authorKey = e.author?.hexpubkey || e.pubkey;
+        if (authorKey && $spamHidden.has(authorKey)) return false;
+        return !applyMuteFilter || !authorKey || !$muted.has(authorKey);
+      })
+  );
 
   function addLocal(ev: NDKEvent): void {
     if (!ev.id || processedIds.has(ev.id)) return;
     processedIds.add(ev.id);
+    // Optimistic UI: applied immediately rather than buffered.
     rawEvents.update((list) => sortChronological([...list, ev]));
   }
 
@@ -128,6 +161,11 @@ export function createCommentSubscription(
       subscription.stop();
     } catch {
       // NDK subscriptions can throw on repeated stop; swallow.
+    }
+    // Don't drop events that were still queued for a flush.
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer);
+      flushPending();
     }
   }
 

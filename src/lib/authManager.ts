@@ -3,6 +3,7 @@ import {
   NDKNip07Signer,
   NDKPrivateKeySigner,
   NDKNip46Signer,
+  NDKRelaySet,
   NDKSubscriptionCacheUsage,
   type NDKSubscription,
   type NDKUser
@@ -10,16 +11,113 @@ import {
 import { nip19, getPublicKey, generateSecretKey } from 'nostr-tools';
 import * as nip44 from 'nostr-tools/nip44';
 import * as nip04 from 'nostr-tools/nip04';
-import { fetchNip46UserPubkey } from './nip46Rpc';
+import { fetchNip46UserPubkey, sendNip46Rpc } from './nip46Rpc';
+import { clearAccountData, clearAccountDataForUserChange } from './sessionCleanup';
+import { markFreshAccount } from './savedList';
 import { Nip44LocalSigner } from './nip44LocalSigner';
+import {
+  getVaultRecord,
+  saveVaultRecord,
+  deleteVaultRecord,
+  enrollPasskey,
+  unlockPasskey,
+  openVaultWithPrf,
+  isCeremonyCancelled,
+  isVaultUnconfirmed,
+  clearVaultUnconfirmed,
+  countCancelledUnlock
+} from './passkeyVault';
+import { hexToBytes } from './passkeyVaultCrypto';
+import {
+  PASSKEY_SYNC_ENABLED,
+  PASSKEY_SIGNUP_ENABLED,
+  isSyncEnabled,
+  setSyncEnabled,
+  isUploadPending,
+  setUploadPending,
+  syncableKeyEntry,
+  fetchChallengeSafe,
+  uploadVault,
+  uploadVaultWithRegistration,
+  isServerCopyUnconfirmed,
+  setServerCopyUnconfirmed,
+  refreshVaultEntry,
+  isRefreshDue,
+  deleteVaultBlob,
+  signInWithPasskey,
+  pickPasskey,
+  openSyncedVault,
+  SyncSignInError,
+  type SyncSignInResult
+} from './passkeySync';
+import type { AssertionWire, VaultRecord } from './passkeyVault';
+
+// Permissions requested in the NIP-46 connect handshake. NDK 2.10's
+// blockUntilReady omits the perms param entirely, so permission-enforcing
+// signers pre-grant nothing; sending them explicitly lets the signer
+// authorize the whole session in one approval.
+//
+// Deliberately NOT narrowed to per-kind `sign_event:<kind>` scopes.
+//
+// A 2026-08 security review proposed enumerating the kinds we publish.
+// Enumerating them showed why that doesn't work here: the app signs 40+
+// distinct kinds (0, 1, 3, 5, 6, 7, 9, 13, 14, 54, 55, 56, 1018, 1059,
+// 1068, 1985, 6969, 9000-9021 group admin, 9734, 10000, 10002, 10013,
+// 10063, 22242, 23194, 24133, 24242, 27235, 30001, 30003, 30004, 30017,
+// 30023, 30078, 30402, 31990, 35000, …), and several call sites choose
+// the kind at RUNTIME rather than from a literal:
+//
+//   publishQueue.ts       event.kind = item.eventData.kind   (any queued kind)
+//   comments/postComment  deriveKind(parentEvent, replyTo)   (NIP-22, follows parent)
+//   Recipe.svelte         deleteEvent.kind = deleteKind
+//   FoodstrFeedOptimized  innerEvent.kind = inner.kind
+//
+// So the set is open, not closed. An allowlist would be a list of ~40
+// entries that still can't cover the dynamic cases, and the failure mode
+// is the worst kind: an auto-approving signer silently refuses to sign
+// whichever kind we forgot, and publishing breaks with no prompt and no
+// error the user can act on.
+//
+// The scope is broad because the app's signing surface genuinely is. The
+// meaningful controls here are elsewhere: signing is only ever triggered
+// by explicit user action (publishQueue.ts, zapManager.ts), the
+// nostrconnect listener ignores undecryptable or mismatched responses,
+// and prompt-per-event signers (Amber's default) keep a human in the loop.
+//
+// Revisit if NDK/NIP-46 gains a wildcard or category-level scope, or if
+// the publish paths are consolidated behind a single kind-declaring API.
+const NIP46_CONNECT_PERMS =
+  'get_public_key,sign_event,nip04_encrypt,nip04_decrypt,nip44_encrypt,nip44_decrypt';
+
+// localStorage key holding the in-flight ephemeral client key for a
+// bunker paste-login. NIP-46 authorizations bind to the client key, so a
+// retry with a fresh bunker URI (new single-use secret) can re-authorize
+// the SAME client key. Distinct from `nostrcooking_nip46_pending`, which
+// belongs to the nostrconnect:// QR flow — do not conflate them.
+const NIP46_BUNKER_PENDING_KEY = 'nostrcooking_nip46_bunker_pending';
+
+// How long a pending ephemeral client key may be reused across retries.
+const NIP46_BUNKER_PENDING_TTL_MS = 15 * 60 * 1000;
+
+// How long an in-flight nostrconnect:// pairing record stays valid. The
+// record holds an ephemeral client private key and the pairing secret,
+// so an abandoned pairing must not leave them on the device forever.
+const NIP46_PENDING_TTL_MS = 5 * 60 * 1000;
 
 export interface AuthState {
   isAuthenticated: boolean;
   user: NDKUser | null;
   publicKey: string;
-  authMethod: 'nip07' | 'privateKey' | 'anonymous' | 'nip46' | null;
+  // 'passkey' = an nsec session whose key lives ONLY in memory, restored by
+  // unlocking the passkey vault (nostrcooking_vault_v1) instead of plaintext
+  // localStorage. Same signer type as 'privateKey' underneath.
+  authMethod: 'nip07' | 'privateKey' | 'anonymous' | 'nip46' | 'passkey' | null;
   isLoading: boolean;
   error: string | null;
+  // NIP-46 auth-challenge URL surfaced when a popup blocker prevents us
+  // from opening the signer's browser-approval window automatically. The
+  // bunker modal renders it as a tappable link. Undefined when not pending.
+  authChallengeUrl?: string;
 }
 
 export interface NIP46ConnectionInfo {
@@ -42,6 +140,38 @@ export interface AuthOptions {
   bunkerConnectionString?: string;
 }
 
+/**
+ * Thrown by authenticateWithPrivateKey when a passkey vault exists for a
+ * DIFFERENT pubkey than the key being logged in. Replacing the vault deletes
+ * the wrapped nsec for that other account, so it requires explicit user
+ * confirmation (retry with { replaceVault: true }). The message is written
+ * for end users so unhandled callers still surface something sane.
+ */
+export class VaultConflictError extends Error {
+  vaultPubkey: string;
+  /**
+   * Set when the replacing sign-in already ran its ceremony (a passkey
+   * picked from the OS list): confirming "Replace saved login?" finishes it
+   * without a second prompt.
+   */
+  resume?: () => Promise<void>;
+  constructor(vaultPubkey: string) {
+    let label = vaultPubkey;
+    try {
+      label = `${nip19.npubEncode(vaultPubkey).slice(0, 16)}…`;
+    } catch {
+      /* keep hex */
+    }
+    super(
+      `This browser has a saved passkey login for another account (${label}). ` +
+        `Signing in with a different key will remove that saved login — make sure the other ` +
+        `account's key is backed up first.`
+    );
+    this.name = 'VaultConflictError';
+    this.vaultPubkey = vaultPubkey;
+  }
+}
+
 export class AuthManager {
   private ndk: any;
   private authState: AuthState = {
@@ -55,7 +185,21 @@ export class AuthManager {
 
   private listeners: ((state: AuthState) => void)[] = [];
   private nip46Signer: NDKNip46Signer | null = null;
+  // The unlock of an unconfirmed vault failed and the vault was removed: the
+  // enroll card shows the backup-key message (takeVaultConfirmFailure).
+  private vaultConfirmFailed = false;
+  // That unlock was cancel-shaped for the second time (or more): the enroll
+  // card offers keep-trying / remove (takeVaultCancelChoice).
+  private vaultCancelChoice = false;
+  // A saved-passkey unlock ended cancel-shaped in this page load. WebAuthn
+  // reports "that passkey isn't on this device any more" (deleted from the
+  // password manager) exactly like a cancel, so the next attempt lists every
+  // passkey instead — the saved one too, if it still exists.
+  private unlockCancelledThisLoad = false;
   private nip46ResponseSub: NDKSubscription | null = null;
+  // While postAnonymously has a throwaway signer on ndk.signer: the
+  // session's own signer (see getSignerSwap).
+  private signerSwap: { signer: unknown; depth: number } | null = null;
 
   constructor(ndk: any) {
     this.ndk = ndk;
@@ -78,6 +222,17 @@ export class AuthManager {
   // Update auth state and notify listeners
   private updateState(updates: Partial<AuthState>) {
     this.authState = { ...this.authState, ...updates };
+
+    // A session actually authenticating (restore or interactive sign-in)
+    // with a pubkey this device last saw under a different account means
+    // the previous account's data is still here without its owner — wipe
+    // it BEFORE any listener renders the new session. Restore failures
+    // and locked-vault browsing never produce isAuthenticated + publicKey,
+    // so they cannot reach this (see sessionCleanup for the gate list).
+    if (this.authState.isAuthenticated && this.authState.publicKey) {
+      clearAccountDataForUserChange(this.authState.publicKey);
+    }
+
     this.listeners.forEach((listener) => listener(this.authState));
 
     // Update NDK instance with new signer if authenticated
@@ -116,25 +271,89 @@ export class AuthManager {
         }
       }
 
+      // One-prompt setup not confirmed yet: start LOCKED like any passkey
+      // session (the "Continue as" chip unlocks, and that unlock confirms
+      // it). The plaintext key stays as a silent fallback — unlockVault
+      // signs in from it if the unlock is cancelled or fails.
+      const storedVault = getVaultRecord();
+      if (
+        storedPrivateKey &&
+        storedVault &&
+        storedVault.pubkey === storedPublicKey &&
+        isVaultUnconfirmed(storedVault)
+      ) {
+        return;
+      }
+
       if (storedPrivateKey && storedPublicKey) {
         try {
           await this.authenticateWithPrivateKey(storedPrivateKey);
         } catch (error) {
           console.error('Failed to restore authentication:', error);
-          this.clearStorage();
+          // A vault/plaintext pubkey mismatch shouldn't be reachable, but if
+          // it ever is (multi-tab race), wiping storage here would destroy a
+          // real key. Leave both in place and stay unauthenticated instead.
+          if (!(error instanceof VaultConflictError)) {
+            this.clearStorage();
+          }
         }
+      } else if (getVaultRecord()) {
+        // Passkey vault present with no plaintext key: the session is LOCKED.
+        // Deliberately stay unauthenticated (the app browses anonymously) and
+        // let the UI offer "Unlock with passkey" — WebAuthn get() needs a user
+        // gesture (Safari requires transient activation), so restore cannot
+        // drive the ceremony itself. This is a resting state, not an error:
+        // never clearStorage here, a locked vault must survive reloads and
+        // cancelled unlocks. Must precede the pubkey-only branch below, which
+        // would otherwise attempt a NIP-07 restore (unlock persists
+        // nostrcooking_loggedInPublicKey) and wipe storage when none exists.
+        return;
       } else if (storedPublicKey) {
+        // NIP-07 restore: the extension injects window.nostr at
+        // document_idle, which regularly loses the race against this
+        // module's init on a cold load — and wiping the session here is
+        // what made users "appear logged out until refresh" (the refresh
+        // only worked because by then the extension had injected). Wait
+        // for the injection before giving up, and on failure keep the
+        // stored pubkey so the next load (or an extension appearing)
+        // can still restore.
+        const injected = await this.waitForNostrExtension();
         try {
+          if (!injected) {
+            throw new Error('Nostr extension not detected (waited for window.nostr)');
+          }
           await this.authenticateWithNIP07();
         } catch (error) {
           console.error('Failed to restore NIP-07 authentication:', error);
-          this.clearStorage();
+          this.updateState({
+            isAuthenticated: false,
+            user: null,
+            publicKey: '',
+            authMethod: null,
+            isLoading: false,
+            error: error instanceof Error ? error.message : 'Authentication failed'
+          });
         }
       }
     } catch (error) {
       console.error('Error during authentication initialization:', error);
       this.clearStorage();
     }
+  }
+
+  // Poll briefly for a NIP-07 extension injecting window.nostr. Browser
+  // extensions run at document_idle, so on a cold load the app's init
+  // often runs first; a couple of seconds covers Alby/nos2x startup
+  // without noticeably delaying the logged-out fallback.
+  private async waitForNostrExtension(timeoutMs = 5000): Promise<boolean> {
+    if (!browser) return false;
+    if (window.nostr) return true;
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (window.nostr) return true;
+    }
+    return false;
   }
 
   // Authenticate with NIP-07 browser extension
@@ -182,8 +401,18 @@ export class AuthManager {
     }
   }
 
-  // Authenticate with private key
-  async authenticateWithPrivateKey(privateKey: string): Promise<void> {
+  // Authenticate with private key.
+  //
+  // Vault interplay: when a passkey vault exists for the SAME pubkey, the
+  // vault is adopted — the key stays memory-only (authMethod 'passkey') and
+  // plaintext is never (re)persisted, so pasting your nsec after a cancelled
+  // unlock doesn't reopen the XSS hole enrollment closed. A vault for a
+  // DIFFERENT pubkey throws VaultConflictError unless opts.replaceVault,
+  // which callers may only set after explicit user confirmation.
+  async authenticateWithPrivateKey(
+    privateKey: string,
+    opts?: { replaceVault?: boolean }
+  ): Promise<void> {
     this.updateState({ isLoading: true, error: null });
 
     try {
@@ -213,6 +442,25 @@ export class AuthManager {
       if (!/^[0-9a-fA-F]{64}$/.test(pk)) {
         throw new Error('Invalid private key format - expected 64 hex characters or nsec1 key');
       }
+      pk = pk.toLowerCase();
+
+      // Vault check happens BEFORE any signer/state mutation so a conflict
+      // abort leaves both NDK and storage exactly as they were.
+      const derivedPubkey = getPublicKey(hexToBytes(pk));
+      const vault = getVaultRecord();
+      let adoptVault = false;
+      if (vault) {
+        if (vault.pubkey === derivedPubkey) {
+          // An unconfirmed vault (one-prompt enrollment, never decrypted by
+          // an unlock) isn't adopted: the session stays an nsec session and
+          // keeps its plaintext key until an unlock confirms the vault.
+          adoptVault = !isVaultUnconfirmed(vault);
+        } else if (opts?.replaceVault) {
+          deleteVaultRecord();
+        } else {
+          throw new VaultConflictError(vault.pubkey);
+        }
+      }
 
       const signer = new NDKPrivateKeySigner(pk);
       this.ndk.signer = signer;
@@ -224,13 +472,22 @@ export class AuthManager {
         isAuthenticated: true,
         user,
         publicKey,
-        authMethod: 'privateKey',
+        authMethod: adoptVault ? 'passkey' : 'privateKey',
         isLoading: false,
         error: null
       });
 
       localStorage.setItem('nostrcooking_loggedInPublicKey', publicKey);
-      localStorage.setItem('nostrcooking_privateKey', pk);
+      if (adoptVault) {
+        // Pubkey equality proves the verified vault wraps this same key, so
+        // any plaintext copy here is a leftover from an interrupted
+        // enrollment (record written, deletion crashed) — removing it
+        // completes that verified enrollment rather than violating the
+        // "delete only on verified success" rule.
+        localStorage.removeItem('nostrcooking_privateKey');
+      } else {
+        localStorage.setItem('nostrcooking_privateKey', pk);
+      }
     } catch (error) {
       console.error('Private key authentication failed:', error);
       this.updateState({
@@ -330,7 +587,8 @@ export class AuthManager {
 
   // Authenticate with NIP-46 bunker
   async authenticateWithNIP46(connectionString: string): Promise<void> {
-    this.updateState({ isLoading: true, error: null });
+    // Clear any stale auth-challenge link from a prior attempt.
+    this.updateState({ isLoading: true, error: null, authChallengeUrl: undefined });
 
     try {
       if (!browser) {
@@ -342,18 +600,56 @@ export class AuthManager {
       console.log('[NIP-46] Signer pubkey:', signerPubkey);
       console.log('[NIP-46] Relays:', relays);
 
-      // Generate a local ephemeral key for NIP-46 communication
-      const localPrivateKeyBytes = generateSecretKey();
-      const localPrivateKey = Array.from(localPrivateKeyBytes)
-        .map((b) => b.toString(16).padStart(2, '0'))
-        .join('');
+      // Resolve the local ephemeral client key. NIP-46 authorizations are
+      // bound to this key, so on retry we reuse a recently-stored key for
+      // the same signer: the user can generate a fresh bunker URI (with a
+      // new single-use secret) and re-authorize the SAME client without a
+      // second identity approval. Only reuse when the signer matches and
+      // the stored key is < 15 minutes old; otherwise generate + overwrite.
+      let localPrivateKey: string | null = null;
+      try {
+        const rawPending = localStorage.getItem(NIP46_BUNKER_PENDING_KEY);
+        if (rawPending) {
+          const pending = JSON.parse(rawPending) as {
+            signerPubkey?: string;
+            localPrivateKey?: string;
+            createdAt?: number;
+          };
+          const fresh =
+            typeof pending.createdAt === 'number' &&
+            Date.now() - pending.createdAt < NIP46_BUNKER_PENDING_TTL_MS;
+          if (
+            pending.signerPubkey === signerPubkey &&
+            typeof pending.localPrivateKey === 'string' &&
+            /^[0-9a-f]{64}$/i.test(pending.localPrivateKey) &&
+            fresh
+          ) {
+            localPrivateKey = pending.localPrivateKey;
+            console.log('[NIP-46] Reusing pending ephemeral client key for retry');
+          }
+        }
+      } catch (e) {
+        console.warn('[NIP-46] Could not read pending bunker key:', e);
+      }
+
+      if (!localPrivateKey) {
+        const localPrivateKeyBytes = generateSecretKey();
+        localPrivateKey = Array.from(localPrivateKeyBytes)
+          .map((b) => b.toString(16).padStart(2, '0'))
+          .join('');
+        localStorage.setItem(
+          NIP46_BUNKER_PENDING_KEY,
+          JSON.stringify({ signerPubkey, localPrivateKey, createdAt: Date.now() })
+        );
+      }
 
       // Create a local signer for the NIP-46 client. NIP-44-aware
       // wrapper: NDK 2.10's NDKPrivateKeySigner is NIP-04-only and the
       // RPC channel inherits its encrypt/decrypt — see Nip44LocalSigner.
       const localSigner = new Nip44LocalSigner(localPrivateKey);
 
-      // Add relays to NDK if not already present
+      // Add relays to NDK and connect BEFORE constructing the signer so the
+      // scoped RPC relay set (below) references relays already in the pool.
       for (const relay of relays) {
         try {
           this.ndk.addExplicitRelay(relay);
@@ -372,44 +668,129 @@ export class AuthManager {
       const signerToken = secret ? `${signerPubkey}#${secret}` : signerPubkey;
       this.nip46Signer = new NDKNip46Signer(this.ndk, signerToken, localSigner);
 
-      // Set internal properties that NDKNip46Signer needs
-      try {
-        (this.nip46Signer as any).bunkerPubkey = signerPubkey;
-        (this.nip46Signer as any)._bunkerPubkey = signerPubkey;
-        (this.nip46Signer as any).userPubkey = signerPubkey;
-        (this.nip46Signer as any)._userPubkey = signerPubkey;
-        const remoteUser = this.ndk.getUser({ pubkey: signerPubkey });
-        (this.nip46Signer as any)._remoteUser = remoteUser;
-        console.log('[NIP-46] Set signer internal properties');
-      } catch (e) {
-        console.warn('[NIP-46] Could not set signer properties:', e);
-      }
+      // Scope the RPC relay set to the bunker's relays. In the bunker-token
+      // construction path NDK leaves rpc.relaySet undefined, so NIP-46 RPC
+      // traffic would otherwise publish/subscribe against the entire pool.
+      (this.nip46Signer as any).rpc.relaySet = NDKRelaySet.fromRelayUrls(relays, this.ndk);
 
-      // Set the signer on NDK BEFORE blockUntilReady
+      // Handle auth-challenge (nsec.app-style browser approval). NDK emits
+      // 'authUrl' on the rpc instance (with the URL as the event arg) when a
+      // signer responds result:"auth_url". We bypass blockUntilReady, which
+      // is what normally bridges this event, so listen on rpc directly. This
+      // MUST be attached before connect is sent.
+      //
+      // authUrlSeen tags the human-in-the-loop case: once an auth challenge
+      // is issued, a subsequent connect timeout means the signer is alive
+      // and waiting on the user (not unreachable), so the timeout message
+      // and retry guidance differ (see below).
+      let authUrlSeen = false;
+      (this.nip46Signer as any).rpc.on('authUrl', (url: string) => {
+        console.log('[NIP-46] auth challenge:', url);
+        // The URL comes from the remote signer's response — untrusted input.
+        // Only accept http(s) so a malicious/compromised signer cannot smuggle
+        // a javascript:/data: (or other-scheme) URL into window.open() or the
+        // modal's <a href>, which would be an XSS/phishing vector.
+        let safeUrl: string | null = null;
+        try {
+          const parsed = new URL(url);
+          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+            safeUrl = parsed.href;
+          }
+        } catch {
+          /* not a parseable URL */
+        }
+        if (!safeUrl) {
+          console.warn('[NIP-46] Ignoring auth challenge with unsupported URL:', url);
+          return;
+        }
+        authUrlSeen = true;
+        let popup: Window | null = null;
+        try {
+          // Not using the `noopener` window feature: it forces window.open to
+          // return null even on success, which would defeat the popup-blocked
+          // detection below. Instead sever `opener` on the returned handle to
+          // block reverse-tabnabbing. The manual <a> fallback in the modal
+          // carries rel="noopener noreferrer".
+          popup = window.open(safeUrl, '_blank', 'width=420,height=640');
+          if (popup) {
+            try {
+              popup.opener = null;
+            } catch {
+              /* cross-origin after navigation — best effort */
+            }
+          }
+        } catch (e) {
+          console.warn('[NIP-46] window.open threw:', e);
+        }
+        if (!popup) {
+          // Popup blocked — surface the URL so the user can tap it manually.
+          this.updateState({ authChallengeUrl: safeUrl });
+        }
+      });
+
+      // Set the signer on NDK before driving the handshake.
       this.ndk.signer = this.nip46Signer;
 
-      console.log('[NIP-46] Connecting to bunker (this may take a moment)...');
-
-      // Some signers are inconsistent about connect "ack" semantics.
-      // Try blockUntilReady first, but still attempt get_public_key even
-      // if it times out — the RPC listener stays live, so get_public_key
-      // can succeed even when the connect ack didn't arrive.
+      // Arm the kind-24133 response subscription. startListening() arms it
+      // the moment ndk.subscribe is called; its promise only resolves on
+      // EOSE. With the RPC relay set scoped to the bunker's relays, a single
+      // slow/unreachable relay could hang that EOSE forever — so race a
+      // timeout and proceed, since the listener is live regardless of EOSE.
+      // (Trading the old silent failure for a silent hang would be no fix.)
       try {
-        const connectionTimeout = 30000; // 30 seconds
-        const timeoutPromise = new Promise<never>((_, reject) => {
-          setTimeout(
-            () => reject(new Error('Connection timeout - bunker not responding')),
-            connectionTimeout
-          );
-        });
-        await Promise.race([this.nip46Signer.blockUntilReady(), timeoutPromise]);
-        console.log('[NIP-46] Session established via connect');
+        const listenTimeout = new Promise<void>((resolve) => setTimeout(resolve, 10000));
+        await Promise.race([(this.nip46Signer as any).startListening(), listenTimeout]);
       } catch (e) {
-        console.warn(
-          '[NIP-46] connect phase timed out/failed, will still try get_public_key:',
-          e
+        console.warn('[NIP-46] startListening error (continuing, listener is live):', e);
+      }
+
+      console.log('[NIP-46] Sending connect handshake...');
+
+      // Explicit connect RPC with perms. Accept 'ack', or the echoed secret
+      // (spec-compliant for some signers) but ONLY when a secret was sent —
+      // otherwise an unexpected echo could pass as a false positive. Any
+      // other outcome fails the auth with actionable guidance; we no longer
+      // proceed to get_public_key on a failed/absent connect (which is what
+      // produced the "get_public_key: no permission" error).
+      let ack: string;
+      try {
+        // 60s: human-in-the-loop approval (popup or browser tab) is tight in
+        // 30s even without a popup blocker. Still a bounded wait.
+        ack = await sendNip46Rpc(
+          this.nip46Signer,
+          'connect',
+          [signerPubkey, secret ?? '', NIP46_CONNECT_PERMS],
+          60000
+        );
+      } catch (e) {
+        const raw = e instanceof Error ? e.message : String(e);
+        if (/timed out/i.test(raw)) {
+          // If an auth challenge was issued, the signer is alive and waiting
+          // on the user — NDK's re-armed handler would deliver a late ack,
+          // but our timer has already rejected. The persisted client key
+          // means the now-granted authorization carries over, so a plain
+          // retry (tap Connect again) succeeds.
+          if (authUrlSeen) {
+            throw new Error(
+              `Approval pending — finish approving in your signer, then tap Connect again. (${raw})`
+            );
+          }
+          throw new Error(
+            `Bunker didn't respond. Check that your signer app is open and online. (${raw})`
+          );
+        }
+        throw new Error(
+          `Connect was rejected. Bunker secrets are single-use — generate a fresh bunker URI in your signer app and try again. (${raw})`
         );
       }
+
+      const connectOk = ack === 'ack' || (secret !== undefined && ack === secret);
+      if (!connectOk) {
+        throw new Error(
+          `Connect was rejected. Bunker secrets are single-use — generate a fresh bunker URI in your signer app and try again. (unexpected connect response: ${JSON.stringify(ack)})`
+        );
+      }
+      console.log('[NIP-46] Connect acknowledged');
 
       console.log('[NIP-46] Getting user pubkey via get_public_key...');
 
@@ -436,7 +817,8 @@ export class AuthManager {
         publicKey: userPubkey,
         authMethod: 'nip46',
         isLoading: false,
-        error: null
+        error: null,
+        authChallengeUrl: undefined
       });
 
       // Store connection info for reconnection (redact secret for security)
@@ -455,10 +837,29 @@ export class AuthManager {
 
       localStorage.setItem('nostrcooking_loggedInPublicKey', userPubkey);
       localStorage.setItem('nostrcooking_authMethod', 'nip46');
+      // Accepted risk (2026-08 security review): `secret` and
+      // `localPrivateKey` inside nip46Info are persisted in plaintext.
+      // They are required for session restore — removing them would force
+      // a manual bunker-URI re-paste on every reload, and wrapping them is
+      // chicken-and-egg: the only signer able to unwrap an envelope IS
+      // this bunker session, which isn't alive until after these values
+      // are read back. Local-device compromise (the threat encrypt-to-self
+      // mitigates elsewhere) also compromises the session regardless,
+      // since the bunker connection itself is enough to request
+      // signatures.
       localStorage.setItem('nostrcooking_nip46', JSON.stringify(nip46Info));
+      // Success supersedes the pending ephemeral key (now persisted in
+      // nostrcooking_nip46 for reconnect). On FAILURE we deliberately keep
+      // it, so a retry with a fresh bunker URI reuses this authorized key.
+      localStorage.removeItem(NIP46_BUNKER_PENDING_KEY);
     } catch (error) {
       console.error('[NIP-46] Authentication failed:', error);
       this.nip46Signer = null;
+      // Also drop the abandoned signer from NDK. We set this.ndk.signer to the
+      // bunker signer before the handshake, so on failure it would otherwise
+      // dangle and let later app code sign through a stale/unauthorized signer
+      // while AuthState reports unauthenticated.
+      this.ndk.signer = null;
       this.updateState({
         isAuthenticated: false,
         user: null,
@@ -514,17 +915,17 @@ export class AuthManager {
         : nip46Info.signerPubkey;
       this.nip46Signer = new NDKNip46Signer(this.ndk, signerToken, localSigner);
 
-      // Set internal properties that NDKNip46Signer needs
-      try {
-        (this.nip46Signer as any).bunkerPubkey = nip46Info.signerPubkey;
-        (this.nip46Signer as any)._bunkerPubkey = nip46Info.signerPubkey;
-        (this.nip46Signer as any).userPubkey = nip46Info.signerPubkey;
-        (this.nip46Signer as any)._userPubkey = nip46Info.signerPubkey;
-        const remoteUser = this.ndk.getUser({ pubkey: nip46Info.signerPubkey });
-        (this.nip46Signer as any)._remoteUser = remoteUser;
-        console.log('[NIP-46] Set signer internal properties on reconnect');
-      } catch (e) {
-        console.warn('[NIP-46] Could not set signer properties:', e);
+      // Scope the RPC relay set to the bunker's relays, matching the
+      // paste-login path. Without this NDK leaves rpc.relaySet undefined
+      // and NIP-46 traffic — including the encrypted RPC to the signer —
+      // is published and subscribed across the ENTIRE relay pool, telling
+      // every connected relay that this user has a bunker session and
+      // handing them its metadata.
+      if (nip46Info.relays?.length) {
+        (this.nip46Signer as any).rpc.relaySet = NDKRelaySet.fromRelayUrls(
+          nip46Info.relays,
+          this.ndk
+        );
       }
 
       // Set the signer on NDK BEFORE blockUntilReady
@@ -586,6 +987,10 @@ export class AuthManager {
     } catch (error) {
       console.error('[NIP-46] Reconnection failed:', error);
       this.nip46Signer = null;
+      // Same stale-signer hazard as authenticateWithNIP46: the signer was
+      // assigned to NDK before the handshake, so drop it here to keep NDK
+      // consistent with the unauthenticated state.
+      this.ndk.signer = null;
 
       // Don't clear storage immediately - user might want to retry
       this.updateState({
@@ -624,10 +1029,12 @@ export class AuthManager {
       publicKey: '',
       authMethod: null,
       isLoading: false,
-      error: null
+      error: null,
+      authChallengeUrl: undefined
     });
 
     this.clearStorage();
+    await clearAccountData();
   }
 
   // ============================================================
@@ -667,7 +1074,7 @@ export class AuthManager {
       relays = Array.from(this.ndk.pool.relays.keys()) as string[];
     }
     if (relays.length === 0) {
-      relays = ['wss://relay.damus.io', 'wss://nos.lol'];
+      relays = ['wss://relay.nostr.net', 'wss://nos.lol'];
     }
 
     // Store pending pairing info including secret for validation
@@ -892,23 +1299,45 @@ export class AuthManager {
     console.log('[NIP-46] Response listener started');
   }
 
-  // Check if there's a pending NIP-46 pairing
-  hasPendingNip46Pairing(): boolean {
-    if (!browser) return false;
+  /**
+   * Read the pending pairing record, dropping it if it has expired.
+   *
+   * The record holds an ephemeral client private key and the pairing
+   * secret. An abandoned pairing (user closed the signer app, never
+   * approved) must not leave that material on the device indefinitely,
+   * so every read enforces the TTL and deletes what it rejects.
+   */
+  private readPendingNip46(): {
+    localPrivateKey: string;
+    localPubkey: string;
+    relays: string[];
+    secret: string;
+    startedAt?: number;
+  } | null {
+    if (!browser) return null;
     const pending = localStorage.getItem('nostrcooking_nip46_pending');
-    if (!pending) return false;
+    if (!pending) return null;
 
     try {
       const info = JSON.parse(pending);
-      // Expire after 5 minutes
-      if (Date.now() - info.startedAt > 5 * 60 * 1000) {
+      // Treat a missing/!finite startedAt as expired — an undated record
+      // has no bound, and comparisons against it are NaN (never > TTL).
+      const startedAt = Number(info?.startedAt);
+      if (!Number.isFinite(startedAt) || Date.now() - startedAt > NIP46_PENDING_TTL_MS) {
         localStorage.removeItem('nostrcooking_nip46_pending');
-        return false;
+        return null;
       }
-      return true;
+      return info;
     } catch {
-      return false;
+      // Corrupt record — it can never be used, so don't leave it behind.
+      localStorage.removeItem('nostrcooking_nip46_pending');
+      return null;
     }
+  }
+
+  // Check if there's a pending NIP-46 pairing
+  hasPendingNip46Pairing(): boolean {
+    return this.readPendingNip46() !== null;
   }
 
   // Get pending pairing info
@@ -918,15 +1347,7 @@ export class AuthManager {
     relays: string[];
     secret: string;
   } | null {
-    if (!browser) return null;
-    const pending = localStorage.getItem('nostrcooking_nip46_pending');
-    if (!pending) return null;
-
-    try {
-      return JSON.parse(pending);
-    } catch {
-      return null;
-    }
+    return this.readPendingNip46();
   }
 
   // Complete NIP-46 pairing with the signer's pubkey
@@ -977,6 +1398,15 @@ export class AuthManager {
       console.log('[NIP-46] Creating NIP-46 signer...');
       const signerToken = pendingInfo.secret ? `${signerPubkey}#${pendingInfo.secret}` : signerPubkey;
       this.nip46Signer = new NDKNip46Signer(this.ndk, signerToken, localSigner);
+
+      // Same relay scoping as the other two construction paths — see the
+      // comment in authenticateWithNIP46.
+      if (pendingInfo.relays?.length) {
+        (this.nip46Signer as any).rpc.relaySet = NDKRelaySet.fromRelayUrls(
+          pendingInfo.relays,
+          this.ndk
+        );
+      }
 
       // Set signer on NDK BEFORE blockUntilReady
       this.ndk.signer = this.nip46Signer;
@@ -1186,6 +1616,9 @@ export class AuthManager {
   generateKeyPair(): { privateKey: Uint8Array; publicKey: string } {
     const privateKey = generateSecretKey();
     const publicKey = getPublicKey(privateKey);
+    // A key born in this browser has no lists on any relay yet: its first
+    // save may skip the "is there already a Saved list?" network read.
+    markFreshAccount(publicKey);
 
     return { privateKey, publicKey };
   }
@@ -1195,8 +1628,12 @@ export class AuthManager {
     const { privateKey } = this.generateAnonymousKey();
     const signer = new NDKPrivateKeySigner(privateKey);
 
-    // Temporarily set signer for this post
-    const originalSigner = this.ndk.signer;
+    // Temporarily set signer for this post. The session signer is recorded
+    // first (and kept across overlapping posts) so encryptionService never
+    // encrypts or decrypts with the throwaway key.
+    if (this.signerSwap) this.signerSwap.depth++;
+    else this.signerSwap = { signer: this.ndk.signer, depth: 1 };
+    const originalSigner = this.signerSwap.signer;
     this.ndk.signer = signer;
 
     try {
@@ -1211,8 +1648,658 @@ export class AuthManager {
 
       await event.publish();
     } finally {
-      // Restore original signer
-      this.ndk.signer = originalSigner;
+      // Restore original signer once the last overlapping post is done
+      if (this.signerSwap && --this.signerSwap.depth === 0) {
+        this.ndk.signer = originalSigner;
+        this.signerSwap = null;
+      }
+    }
+  }
+
+  // The session's own signer while an anonymous post has a throwaway one on
+  // ndk.signer, else null. Synchronous, so a caller that reads it right
+  // where it uses the signer has no window for a swap to slip in.
+  getSignerSwap(): { signer: unknown } | null {
+    return this.signerSwap ? { signer: this.signerSwap.signer } : null;
+  }
+
+  // ============================================================
+  // Passkey vault (see src/lib/passkeyVault.ts)
+  // ============================================================
+
+  // Vault status for UI gating. 'locked' = a record exists but the current
+  // session isn't the unlocked vault session (including: not logged in at
+  // all, or logged in via another method while someone's vault sits here).
+  getVaultStatus(): 'none' | 'locked' | 'unlocked' {
+    if (!getVaultRecord()) return 'none';
+    return this.authState.isAuthenticated && this.authState.authMethod === 'passkey'
+      ? 'unlocked'
+      : 'locked';
+  }
+
+  // The session's private key, memory-first. Backs the settings nsec reveal
+  // for passkey sessions (whose key exists nowhere in storage) and stays
+  // compatible with legacy plaintext sessions via the localStorage fallback.
+  getSessionPrivateKeyHex(): string | null {
+    if (!browser) return null;
+    const method = this.authState.authMethod;
+    if (method === 'privateKey' || method === 'passkey') {
+      // Duck-typed on the value, not the class name — minification mangles
+      // constructor names in production builds.
+      const hex = (this.ndk?.signer as { privateKey?: string } | null)?.privateKey;
+      if (typeof hex === 'string' && /^[0-9a-fA-F]{64}$/.test(hex)) return hex.toLowerCase();
+    }
+    const stored = localStorage.getItem('nostrcooking_privateKey');
+    if (stored && /^[0-9a-fA-F]{64}$/.test(stored)) return stored.toLowerCase();
+    return null;
+  }
+
+  // Unlock the vault via a passkey ceremony and start the nsec session with
+  // the key in memory only. Failure (including user cancel) is NEVER
+  // destructive: the record and all storage stay untouched.
+  //
+  // An UNCONFIRMED vault (one-prompt setup) is confirmed by a successful
+  // unlock, which deletes the plaintext key. If the unlock doesn't succeed,
+  // the session is restored from the plaintext key instead — never a
+  // lockout (see fallBackFromUnconfirmedVault).
+  async unlockVault(): Promise<void> {
+    if (!browser) throw new Error('Browser environment required');
+    const record = getVaultRecord();
+    if (!record) throw new Error('No passkey vault found on this device');
+    if (this.unlockCancelledThisLoad) return this.signInWithAnyPasskey();
+    const unconfirmed = isVaultUnconfirmed(record);
+
+    this.updateState({ isLoading: true, error: null });
+    try {
+      // With sync on, THIS ceremony can also keep the synced copy alive:
+      // fetch a server challenge first so the unlock assertion is
+      // redeemable — for a pending upload's PUT, or for the TTL refresh
+      // (the 370-day expiry then runs from the last unlock on any device),
+      // which is due at most once a day per device. Otherwise the unlock
+      // makes no network call. Challenge fetch failure degrades to a
+      // normal (offline-capable) unlock. Never a second prompt.
+      const serverChallenge = this.isSyncDue(record) ? await fetchChallengeSafe() : null;
+
+      const { privkeyHex, assertion } = await unlockPasskey(
+        record,
+        serverChallenge ? { serverChallenge } : undefined
+      );
+      await this.startVaultSession(record, privkeyHex, serverChallenge ? assertion : null);
+    } catch (error) {
+      if (isCeremonyCancelled(error)) this.unlockCancelledThisLoad = true;
+      if (unconfirmed && (await this.fallBackFromUnconfirmedVault(error))) return;
+      this.ndk.signer = null;
+      this.updateState({
+        isAuthenticated: false,
+        user: null,
+        publicKey: '',
+        authMethod: null,
+        isLoading: false,
+        // A dismissed passkey sheet is a normal outcome, not an error banner.
+        error: isCeremonyCancelled(error)
+          ? null
+          : error instanceof Error
+            ? error.message
+            : 'Passkey unlock failed'
+      });
+      throw error;
+    }
+  }
+
+  // The synced copy wants this unlock's assertion (pending upload or TTL refresh).
+  private isSyncDue(record: VaultRecord): boolean {
+    return (
+      PASSKEY_SYNC_ENABLED &&
+      isSyncEnabled() &&
+      !!syncableKeyEntry(record) &&
+      (isUploadPending() || isRefreshDue() || isServerCopyUnconfirmed())
+    );
+  }
+
+  // A passkey decrypted this device's vault: start the memory-only session.
+  // An unconfirmed vault is confirmed by it (its plaintext fallback goes).
+  // `assertion` signed a server challenge, when there is one to spend.
+  private async startVaultSession(
+    record: VaultRecord,
+    privkeyHex: string,
+    assertion: AssertionWire | null
+  ): Promise<void> {
+    if (isVaultUnconfirmed(record)) {
+      clearVaultUnconfirmed();
+      localStorage.removeItem('nostrcooking_privateKey');
+    }
+    const signer = new NDKPrivateKeySigner(privkeyHex);
+    this.ndk.signer = signer;
+    const user = await signer.user();
+
+    this.updateState({
+      isAuthenticated: true,
+      user,
+      publicKey: user.hexpubkey,
+      authMethod: 'passkey',
+      isLoading: false,
+      error: null
+    });
+    localStorage.setItem('nostrcooking_loggedInPublicKey', user.hexpubkey);
+
+    if (assertion && this.isSyncDue(record)) {
+      // Fire-and-forget: both manage the pending flag themselves.
+      if (isUploadPending()) void uploadVault(record, assertion);
+      else void refreshVaultEntry(record, assertion);
+    }
+  }
+
+  // "Use a different passkey" (the chip, the sign-in sheet, and the next
+  // unlock after a cancel): a discoverable get() lists every zap.cooking
+  // passkey. The saved one unlocks this device's vault (no server); any
+  // other opens its server copy. One saved passkey account per device: a
+  // different account than the saved vault throws VaultConflictError with
+  // `resume`, so "Replace saved login?" can finish without a second prompt.
+  async signInWithAnyPasskey(): Promise<void> {
+    if (!browser) throw new Error('Browser environment required');
+    const local = getVaultRecord();
+    this.updateState({ isLoading: true, error: null });
+    try {
+      const challenge = PASSKEY_SYNC_ENABLED ? await fetchChallengeSafe() : null;
+      const picked = await pickPasskey(challenge);
+      this.unlockCancelledThisLoad = false;
+
+      if (local?.keys.some((k) => k.credentialId === picked.credentialId)) {
+        const privkeyHex = await openVaultWithPrf(local, picked.credentialId, picked.prfOutput);
+        await this.startVaultSession(local, privkeyHex, challenge ? picked.assertion : null);
+        return;
+      }
+
+      if (!challenge) {
+        throw new SyncSignInError('Could not reach the sign-in service');
+      }
+      const synced = await openSyncedVault(picked);
+      if (local && local.pubkey !== synced.record.pubkey) {
+        const conflict = new VaultConflictError(local.pubkey);
+        conflict.resume = () => this.adoptSyncedSession(synced);
+        this.updateState({ isLoading: false });
+        throw conflict;
+      }
+      await this.adoptSyncedSession(synced);
+    } catch (error) {
+      if (error instanceof VaultConflictError) throw error;
+      if (isCeremonyCancelled(error)) this.unlockCancelledThisLoad = true;
+      this.ndk.signer = null;
+      this.updateState({
+        isAuthenticated: false,
+        user: null,
+        publicKey: '',
+        authMethod: null,
+        isLoading: false,
+        error: isCeremonyCancelled(error)
+          ? null
+          : error instanceof Error
+            ? error.message
+            : 'Passkey sign-in failed'
+      });
+      throw error;
+    }
+  }
+
+  // Start a session from a passkey's decrypted server copy and make it this
+  // device's saved login (replacing any other: one per device). The copy is
+  // proven to open with that passkey, so it is confirmed — any plaintext key
+  // an unconfirmed vault kept here goes with the vault it backed.
+  private async adoptSyncedSession({ privkeyHex, record }: SyncSignInResult): Promise<void> {
+    const signer = new NDKPrivateKeySigner(privkeyHex);
+    this.ndk.signer = signer;
+    const user = await signer.user();
+
+    this.updateState({
+      isAuthenticated: true,
+      user,
+      publicKey: user.hexpubkey,
+      authMethod: 'passkey',
+      isLoading: false,
+      error: null
+    });
+    localStorage.setItem('nostrcooking_loggedInPublicKey', user.hexpubkey);
+    // Session is live — NOW persist (a failed decrypt never reaches here).
+    // An unconfirmed vault's plaintext fallback goes with the vault it backed.
+    if (isVaultUnconfirmed()) localStorage.removeItem('nostrcooking_privateKey');
+    deleteVaultRecord();
+    saveVaultRecord(record);
+    setSyncEnabled(true);
+    setUploadPending(false);
+    setServerCopyUnconfirmed(false);
+  }
+
+  // Sync preference for an unconfirmed vault: just stored — the encrypted
+  // copy uploads at the confirming unlock, never before.
+  setUnconfirmedVaultSync(on: boolean): void {
+    const record = getVaultRecord();
+    if (!record || !isVaultUnconfirmed(record)) throw new Error('No unconfirmed passkey on this device');
+    setSyncEnabled(on);
+    setUploadPending(on && !!syncableKeyEntry(record));
+    this.updateState({});
+  }
+
+  // "Forget this login on this device" (signed out, from the sign-in sheet):
+  // removes the saved passkey login — the local vault, and the plaintext key
+  // an unconfirmed one still keeps. Nothing on the server changes, so a
+  // confirmed vault with a synced copy can be restored by signing in with
+  // the passkey. Without one, the backup key is the only way back, so the
+  // caller must have had it saved first (backupSaved: the backup flow's
+  // Download or verified Copy) — refused otherwise.
+  forgetSavedLogin({ backupSaved = false }: { backupSaved?: boolean } = {}): void {
+    if (!browser) throw new Error('Browser environment required');
+    if (this.authState.isAuthenticated) throw new Error('Sign out first to forget a saved login.');
+    const record = getVaultRecord();
+    if (!record) return;
+    if (!this.savedLoginHasServerCopy() && !backupSaved) {
+      throw new Error('Save your backup key before forgetting this login.');
+    }
+    if (isVaultUnconfirmed(record)) localStorage.removeItem('nostrcooking_privateKey');
+    deleteVaultRecord();
+    setSyncEnabled(false);
+    setUploadPending(false);
+    setServerCopyUnconfirmed(false);
+    if (localStorage.getItem('nostrcooking_loggedInPublicKey') === record.pubkey) {
+      localStorage.removeItem('nostrcooking_loggedInPublicKey');
+    }
+    this.unlockCancelledThisLoad = false;
+    this.updateState({});
+  }
+
+  // The saved login's key for the backup flow before Forget, without a
+  // prompt: an unconfirmed vault's plaintext fallback. Null otherwise — use
+  // revealSavedLoginKey().
+  getSavedLoginPlaintextKey(): string | null {
+    const record = getVaultRecord();
+    if (!record || !isVaultUnconfirmed(record)) return null;
+    const stored = localStorage.getItem('nostrcooking_privateKey');
+    return stored && /^[0-9a-fA-F]{64}$/.test(stored) ? stored.toLowerCase() : null;
+  }
+
+  // One unlock ceremony that only reads the saved login's key, for its
+  // backup before Forget: memory only, no session, nothing persisted.
+  async revealSavedLoginKey(): Promise<string> {
+    if (!browser) throw new Error('Browser environment required');
+    const record = getVaultRecord();
+    if (!record) throw new Error('No saved login on this device');
+    const { privkeyHex } = await unlockPasskey(record);
+    return privkeyHex;
+  }
+
+  // Whether the saved login has a copy on Zap Cooking's servers (as far as
+  // this device knows): sync on and nothing left to upload.
+  savedLoginHasServerCopy(): boolean {
+    const record = getVaultRecord();
+    return (
+      !!record &&
+      PASSKEY_SYNC_ENABLED &&
+      isSyncEnabled() &&
+      !isUploadPending() &&
+      !isVaultUnconfirmed(record) &&
+      !!syncableKeyEntry(record)
+    );
+  }
+
+  // Enroll a passkey for the current nsec session. The plaintext key is
+  // deleted ONLY after enrollPasskey has verified a full round-trip on a
+  // real get() assertion; any earlier failure leaves storage untouched.
+  //
+  // opts.sync (R1 toggle, default ON in the UI): when true, the verify-get
+  // ceremony signs over a server challenge so its assertion doubles as the
+  // vault-sync TOFU PUT — enrollment is ALWAYS exactly two prompts (create
+  // + verify-get), sync on or off. Upload failure never fails enrollment:
+  // the pending flag retries on the next unlock's ceremony.
+  //
+  // opts.migrate: guided re-enrollment for pre-Phase-2 records (no stored
+  // SPKI). Mints a NEW credential (excludeCredentials must be empty — the
+  // provider would refuse otherwise), re-encrypts under a fresh DEK, and
+  // replaces the record; the old passkey becomes a provider-side orphan
+  // (disclosed in the UI copy).
+  //
+  // One prompt where the provider returns PRF at create(): the vault is then
+  // UNCONFIRMED — the plaintext key and this nsec session stay exactly as
+  // they were. The next visit starts locked and its unlock confirms the vault
+  // (unlockVault). The sync upload waits for that unlock's assertion (pending
+  // flag). Returns whether the vault is confirmed.
+  async enrollVault(opts?: { sync?: boolean; migrate?: boolean }): Promise<{ confirmed: boolean }> {
+    if (!browser) throw new Error('Browser environment required');
+    const { isAuthenticated, authMethod, publicKey } = this.authState;
+    if (!isAuthenticated || (authMethod !== 'privateKey' && authMethod !== 'passkey')) {
+      throw new Error('Passkey protection requires an active private-key session');
+    }
+    const privkeyHex = this.getSessionPrivateKeyHex();
+    if (!privkeyHex) throw new Error('Session private key unavailable');
+
+    let label = 'Zap Cooking';
+    try {
+      label = `Zap Cooking · ${nip19.npubEncode(publicKey).slice(0, 13)}…`;
+    } catch {
+      /* keep default */
+    }
+
+    const wantSync = PASSKEY_SYNC_ENABLED && opts?.sync === true;
+    const serverChallenge = wantSync ? await fetchChallengeSafe() : null;
+
+    // One prompt only where the plaintext key is stored to fall back on: a
+    // passkey session (re-create for sync) has none, so it keeps create + get.
+    // Never for migrate, which replaces a confirmed vault.
+    const hasPlaintextKey =
+      authMethod === 'privateKey' && !!localStorage.getItem('nostrcooking_privateKey');
+    const { record, assertion, confirmed } = await enrollPasskey(privkeyHex, publicKey, label, {
+      allowCreatePrf: hasPlaintextKey && !opts?.migrate,
+      ...(serverChallenge ? { serverChallenge } : {}),
+      ...(opts?.migrate ? { excludeExisting: false } : {})
+    });
+
+    if (!confirmed) {
+      // enrollPasskey marked the record unconfirmed before saving it. This
+      // session carries on as an nsec session; the next visit starts locked.
+      if (wantSync) {
+        setSyncEnabled(true);
+        if (syncableKeyEntry(record)) setUploadPending(true);
+      } else if (opts?.sync === false) {
+        setSyncEnabled(false);
+      }
+      this.updateState({});
+      return { confirmed: false };
+    }
+
+    localStorage.removeItem('nostrcooking_privateKey');
+    this.updateState({ authMethod: 'passkey' });
+
+    if (wantSync) {
+      setSyncEnabled(true);
+      if (serverChallenge && assertion && syncableKeyEntry(record)) {
+        void uploadVault(record, assertion);
+      } else if (syncableKeyEntry(record)) {
+        // Challenge fetch failed — the local vault is complete; the upload
+        // retries on the next unlock's ceremony (pending flag).
+        setUploadPending(true);
+      }
+      // No syncable entry (provider without getPublicKey): sync simply
+      // cannot happen for this credential — nothing to retry.
+    } else if (opts?.sync === false) {
+      setSyncEnabled(false);
+    }
+    return { confirmed: true };
+  }
+
+  // The unlock of an unconfirmed vault didn't succeed: sign in from the
+  // plaintext key it was backing up. A cancel-shaped error (NotAllowedError)
+  // never removes the vault by itself — it can be a dismissed sheet or a
+  // provider whose PRF get() fails (Microsoft Password Manager raises the
+  // same error). From the second one on (counted across visits, since this
+  // signs the user in) the enroll card asks: keep trying, or remove it and
+  // save the backup key. Any other failure removes the vault at once and
+  // raises the backup-key message.
+  private async fallBackFromUnconfirmedVault(error: unknown): Promise<boolean> {
+    const plaintext = localStorage.getItem('nostrcooking_privateKey');
+    if (!plaintext) return false;
+    if (!isCeremonyCancelled(error)) {
+      this.discardUnconfirmedVault();
+      this.vaultConfirmFailed = true;
+    } else if (countCancelledUnlock() >= 2) {
+      this.vaultCancelChoice = true;
+    }
+    // A kept (still unconfirmed) vault isn't adopted: this is an nsec session.
+    await this.authenticateWithPrivateKey(plaintext);
+    return true;
+  }
+
+  // Sign in from the plaintext key behind an unconfirmed vault this browser
+  // can't unlock at all (no WebAuthn here): the vault stays for a browser
+  // that can.
+  async signInPastUnconfirmedVault(): Promise<void> {
+    const plaintext = localStorage.getItem('nostrcooking_privateKey');
+    if (plaintext && isVaultUnconfirmed()) await this.authenticateWithPrivateKey(plaintext);
+  }
+
+  // True once after an unconfirmed vault's unlock failed and it was removed.
+  takeVaultConfirmFailure(): boolean {
+    const failed = this.vaultConfirmFailed;
+    this.vaultConfirmFailed = false;
+    return failed;
+  }
+
+  // True once after a second (or later) cancel-shaped unlock of an
+  // unconfirmed vault: offer keep trying / remove and save the backup key.
+  takeVaultCancelChoice(): boolean {
+    const offer = this.vaultCancelChoice && isVaultUnconfirmed();
+    this.vaultCancelChoice = false;
+    return offer;
+  }
+
+  // Drop an unconfirmed vault. Nothing is lost: the plaintext key never left.
+  // A Settings enrollment uploaded nothing (its upload waits for the
+  // confirming unlock); a signup's registration-authorized server copy is
+  // unconfirmed and expires on its own.
+  discardUnconfirmedVault(): void {
+    if (!isVaultUnconfirmed()) return;
+    deleteVaultRecord();
+    setSyncEnabled(false);
+    setUploadPending(false);
+    // A registration-authorized server copy can't be deleted without an
+    // assertion; unconfirmed entries expire on their own (30 days).
+    setServerCopyUnconfirmed(false);
+    this.updateState({});
+  }
+
+  // Passkey-first signup (Phase 3): enroll a JUST-GENERATED key, then start
+  // the session through the same-pubkey ADOPTION branch of
+  // authenticateWithPrivateKey — the plaintext key is never written to
+  // storage at any instant (pinned by test with a setItem spy). Composition
+  // of three merged primitives: enrollPasskey → authenticate(adopts) →
+  // uploadVault. Two prompts total; with opts.sync the verify-get carries
+  // the TOFU PUT assertion (Phase 2 pattern).
+  //
+  // Failure at any point is non-destructive: nothing persisted, no session
+  // — the caller (signup UI) lets the user retry, or skip into today's
+  // plaintext path, which still works unchanged.
+  //
+  // opts.signIn (default true): false leaves signing in to the caller, so
+  // signup can sign in only once its "keep your account safe" step has
+  // fully succeeded. opts.awaitUpload: wait for the sync upload and report
+  // it (`uploaded`), so a passkey-only signup can require a backup key when
+  // the off-device copy didn't land. Without it the upload stays
+  // fire-and-forget and `uploaded` is null.
+  async enrollAtSignup(
+    privkeyHex: string,
+    pubkey: string,
+    opts?: { sync?: boolean; signIn?: boolean; awaitUpload?: boolean }
+  ): Promise<{ uploaded: boolean | null; confirmed: boolean }> {
+    if (!browser) throw new Error('Browser environment required');
+    if (!PASSKEY_SIGNUP_ENABLED) throw new Error('Passkey signup is not enabled');
+
+    // Defense-in-depth (same philosophy as removeVault's guard): a fresh
+    // keypair can never own an existing record, so any record here is a
+    // FOREIGN vault — enrolling would silently overwrite it. The signup UI
+    // pre-empts this with the conflict dialog; the method refuses
+    // independently in case that gating ever regresses.
+    const existing = getVaultRecord();
+    if (existing && existing.pubkey !== pubkey) {
+      throw new VaultConflictError(existing.pubkey);
+    }
+
+    let label = 'Zap Cooking';
+    try {
+      label = `Zap Cooking · ${nip19.npubEncode(pubkey).slice(0, 13)}…`;
+    } catch {
+      /* keep default */
+    }
+
+    const wantSync = PASSKEY_SYNC_ENABLED && opts?.sync === true;
+    const serverChallenge = wantSync ? await fetchChallengeSafe() : null;
+
+    // One prompt where the provider returns PRF at create() (PR B): the
+    // vault starts UNCONFIRMED, exactly as in Settings (#907). Signing in
+    // then doesn't adopt it — authenticateWithPrivateKey stores the
+    // plaintext key as an nsec session does — and the next visit's unlock
+    // confirms it. Without a create()-time PRF result: create + get, as before.
+    const { record, assertion, registration, confirmed } = await enrollPasskey(
+      privkeyHex,
+      pubkey,
+      label,
+      { allowCreatePrf: true, ...(serverChallenge ? { serverChallenge } : {}) }
+    );
+
+    // Record exists for this pubkey now. Confirmed: this authenticates via
+    // adoption (authMethod 'passkey', plaintext never persisted).
+    // Unconfirmed: an nsec session whose plaintext key is the fallback.
+    if (opts?.signIn !== false) await this.authenticateWithPrivateKey(privkeyHex);
+
+    let uploaded: boolean | null = null;
+    if (wantSync) {
+      setSyncEnabled(true);
+      if (serverChallenge && assertion && syncableKeyEntry(record)) {
+        if (opts?.awaitUpload) uploaded = await uploadVault(record, assertion);
+        else void uploadVault(record, assertion);
+      } else if (registration && syncableKeyEntry(record)) {
+        // One prompt, no assertion: the create() response authorizes the
+        // first upload, stored unconfirmed server-side until the next
+        // unlock's assertion confirms it. On failure the pending flag makes
+        // that unlock upload with its assertion instead.
+        if (opts?.awaitUpload) uploaded = await uploadVaultWithRegistration(record, registration);
+        else void uploadVaultWithRegistration(record, registration);
+      } else {
+        if (syncableKeyEntry(record)) setUploadPending(true);
+        if (opts?.awaitUpload) uploaded = false;
+      }
+    } else if (opts?.sync === false) {
+      setSyncEnabled(false);
+    }
+    return { uploaded, confirmed };
+  }
+
+  // Remove the vault (downgrade to plaintext-localStorage sessions). Requires
+  // a FRESH unlock ceremony even when the session is already unlocked — it
+  // proves user presence at removal time and guarantees we hold the nsec for
+  // the downgrade. Write order: plaintext first, record deletion second, so
+  // there is never a moment where neither exists.
+  async removeVault(): Promise<void> {
+    if (!browser) throw new Error('Browser environment required');
+    const record = getVaultRecord();
+    if (!record) return;
+
+    // Defense-in-depth (B ruling): removal is only valid inside the session
+    // that owns the record. Without this, a user in a DIFFERENT account's
+    // session (e.g. NIP-07) who completed the foreign ceremony would get the
+    // other account's nsec written to plaintext and their live session
+    // silently switched to it. Refuse BEFORE any ceremony, independent of
+    // whatever UI gating exists above.
+    if (!this.authState.isAuthenticated || this.authState.publicKey !== record.pubkey) {
+      throw new Error(
+        'This passkey vault belongs to a different account than the current session. ' +
+          'Sign in as that account to remove it.'
+      );
+    }
+    // Unconfirmed: the plaintext key is still here, so no ceremony is needed
+    // (and the provider may be one that can't complete it).
+    if (isVaultUnconfirmed(record)) {
+      this.discardUnconfirmedVault();
+      return;
+    }
+
+    // Removal's fresh unlock ceremony doubles as the server-blob DELETE
+    // assertion (single prompt — never a second). Challenge fetch failure
+    // degrades to local-only removal; the orphaned blob expires via the
+    // server's 370-day TTL (R4 backstop).
+    let serverChallenge: string | null = null;
+    if (PASSKEY_SYNC_ENABLED && isSyncEnabled() && syncableKeyEntry(record)) {
+      serverChallenge = await fetchChallengeSafe();
+    }
+
+    const { privkeyHex, assertion } = await unlockPasskey(
+      record,
+      serverChallenge ? { serverChallenge } : undefined
+    );
+    localStorage.setItem('nostrcooking_privateKey', privkeyHex);
+    localStorage.setItem('nostrcooking_loggedInPublicKey', record.pubkey);
+    deleteVaultRecord();
+    setSyncEnabled(false);
+    setUploadPending(false);
+    setServerCopyUnconfirmed(false);
+
+    if (serverChallenge && assertion) {
+      // Best-effort, never blocks the downgrade; 404 = already gone.
+      void deleteVaultBlob(assertion);
+    }
+
+    if (!this.ndk.signer) this.ndk.signer = new NDKPrivateKeySigner(privkeyHex);
+    this.updateState({ authMethod: 'privateKey' });
+  }
+
+  // New-device sign-in via a synced passkey (Phase 2). ONE ceremony: the
+  // discoverable get() carries both the server challenge (gates the blob
+  // fetch) and prf.eval (decrypts it). Only after the decrypted key
+  // byte-verifies against the record pubkey do we establish the session and
+  // persist the record — the device then behaves as a Phase 1 device
+  // (subsequent unlocks are local, no network). Any failure leaves storage
+  // untouched and the caller falls through to normal login.
+  async signInWithPasskeySync(): Promise<void> {
+    if (!browser) throw new Error('Browser environment required');
+    if (!PASSKEY_SYNC_ENABLED) throw new Error('Passkey sign-in is not enabled');
+
+    this.updateState({ isLoading: true, error: null });
+    try {
+      await this.adoptSyncedSession(await signInWithPasskey());
+    } catch (error) {
+      this.ndk.signer = null;
+      this.updateState({
+        isAuthenticated: false,
+        user: null,
+        publicKey: '',
+        authMethod: null,
+        isLoading: false,
+        error: isCeremonyCancelled(error)
+          ? null
+          : error instanceof Error
+            ? error.message
+            : 'Passkey sign-in failed'
+      });
+      throw error;
+    }
+  }
+
+  // Toggle cross-device sync for an enrolled vault (R1 kill-switch). Both
+  // directions need one passkey ceremony (disclosed in the UI copy): OFF
+  // must produce a DELETE assertion; ON-later must produce the TOFU PUT
+  // assertion. Same ownership guard as removeVault.
+  async setVaultSync(on: boolean): Promise<void> {
+    if (!browser) throw new Error('Browser environment required');
+    if (!PASSKEY_SYNC_ENABLED) throw new Error('Passkey sync is not enabled');
+    const record = getVaultRecord();
+    if (!record) throw new Error('No passkey vault found on this device');
+    if (!this.authState.isAuthenticated || this.authState.publicKey !== record.pubkey) {
+      throw new Error('Vault sync can only be changed from the account that owns the vault.');
+    }
+    if (!syncableKeyEntry(record)) {
+      throw new Error(
+        'This vault was created before cross-device sign-in existed. Re-create the passkey to enable it.'
+      );
+    }
+    if (isVaultUnconfirmed(record)) {
+      throw new Error('Confirm your passkey first.');
+    }
+
+    const serverChallenge = await fetchChallengeSafe();
+    if (!serverChallenge) {
+      throw new Error('Could not reach the sync service. Nothing was changed.');
+    }
+    const { assertion } = await unlockPasskey(record, { serverChallenge });
+    if (!assertion) throw new Error('Passkey did not produce a usable confirmation.');
+
+    if (on) {
+      const ok = await uploadVault(record, assertion);
+      if (!ok) {
+        setUploadPending(false); // uploadVault set it; a failed opt-in stays OFF
+        throw new Error('Could not upload the encrypted vault. Sync remains off.');
+      }
+      setSyncEnabled(true);
+    } else {
+      await deleteVaultBlob(assertion); // 404 = already gone (idempotent)
+      setSyncEnabled(false);
+      setUploadPending(false);
+      setServerCopyUnconfirmed(false);
     }
   }
 
@@ -1237,12 +2324,22 @@ export class AuthManager {
     });
 
     this.clearStorage();
+    // Wallets, cached balances, Spark mnemonics, group/publish/offline
+    // databases. Explicit logout only — see sessionCleanup for why this
+    // is not part of clearStorage().
+    await clearAccountData();
     this.ndk.signer = null;
   }
 
-  // Clear localStorage
+  // Clear localStorage. The passkey vault record (nostrcooking_vault_v1) is
+  // deliberately NOT in this list: logout ends the session but must leave the
+  // vault intact so the user can unlock again later. Removal is an explicit,
+  // unlock-gated settings action (removeVault).
   private clearStorage(): void {
     if (browser) {
+      // An unconfirmed vault must never outlive the plaintext key it backs
+      // up: nothing has shown this provider can unlock it.
+      if (isVaultUnconfirmed()) deleteVaultRecord();
       if (this.nip46ResponseSub) {
         this.nip46ResponseSub.stop();
         this.nip46ResponseSub = null;
@@ -1252,6 +2349,7 @@ export class AuthManager {
       localStorage.removeItem('nostrcooking_authMethod');
       localStorage.removeItem('nostrcooking_nip46');
       localStorage.removeItem('nostrcooking_nip46_pending');
+      localStorage.removeItem(NIP46_BUNKER_PENDING_KEY);
     }
   }
 

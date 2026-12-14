@@ -2,7 +2,7 @@
  * Branta Payment Verification Endpoint
  *
  * POST /api/branta/verify
- *   body: { payment?: string, qr?: string, secret?: string }
+ *   body: { payment?: string, qr?: string, secret?: string, encryptedDestination?: string }
  *
  * Checks if a payment address/invoice is registered with Branta Guardrail.
  * Uses POST so the (sensitive) Branta secret is not placed in URL query
@@ -12,13 +12,35 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getPaymentInfo, getPaymentInfoByQRCode, isBrantaConfigured } from '$lib/brantaService.server';
+import { checkPerIpRateLimit } from '$lib/ipRateLimit.server';
 
-export const POST: RequestHandler = async ({ request, platform }) => {
+export const POST: RequestHandler = async ({ request, platform, getClientAddress }) => {
 	if (!isBrantaConfigured(platform)) {
 		return json({ verified: false, error: 'Branta not configured' }, { status: 503 });
 	}
 
-	let body: { payment?: unknown; qr?: unknown; secret?: unknown };
+	// Per-IP cap. These proxy to Branta's API on our API key, so an
+	// unbounded caller spends our quota (and could be used to probe
+	// addresses through us). Tighter than /api/shorten because legitimate
+	// use is a few payments per session, not bulk.
+	let ip = '127.0.0.1';
+	try {
+		ip = getClientAddress();
+	} catch {
+		// No client address available — use the loopback bucket rather
+		// than failing the request.
+	}
+	const rate = await checkPerIpRateLimit(platform?.env?.NOURISH_FLAGS, {
+		ip,
+		scope: 'branta-verify',
+		perHour: 5,
+		perDay: 20
+	});
+	if (rate.limited) {
+		return json({ verified: false, ...rate.body }, { status: 429 });
+	}
+
+	let body: { payment?: unknown; qr?: unknown; secret?: unknown; encryptedDestination?: unknown };
 	try {
 		body = await request.json();
 	} catch {
@@ -38,11 +60,15 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 
 	const rawSecret = typeof body.secret === 'string' ? body.secret : undefined;
 	const encryptionKey = rawSecret?.trim() ? rawSecret : undefined;
+	const encryptedDestination =
+		typeof body.encryptedDestination === 'string' && body.encryptedDestination.trim()
+			? body.encryptedDestination
+			: undefined;
 
 	try {
 		const payment = qrText
 			? await getPaymentInfoByQRCode(qrText, platform)
-			: await getPaymentInfo(paymentString!, encryptionKey, platform);
+			: await getPaymentInfo(paymentString!, encryptionKey, platform, encryptedDestination);
 
 		return json({ verified: payment !== null, payment: payment ?? undefined });
 	} catch (error) {

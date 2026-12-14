@@ -6,9 +6,12 @@
  *
  * POST /api/nourish
  *
+ * Authorization: NIP-98 (`Nostr <base64 kind-27235 event>`) signed over
+ * this request; required whenever the membership gate is on. The caller's
+ * identity is the signing pubkey. A `pubkey` field in the body is ignored.
+ *
  * Body:
  * {
- *   pubkey: string,
  *   eventId: string,
  *   title: string,
  *   ingredients: string[],
@@ -25,6 +28,8 @@
  *   scores: NourishScores,              // includes cacheVersion
  *   improvements: string[],             // up to 5
  *   ingredient_signals: IngredientSignal[],
+ *   macros?: NourishMacros,             // v4 — omitted when unusable
+ *   labels?: NourishLabel[],            // v4 — derived discovery labels
  *   promptVersion: string,              // model/prompt identity
  *   contentHash?: string,               // echoed when valid
  *   createdAt: number                   // unix seconds
@@ -41,17 +46,30 @@ import { json, type RequestHandler } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
 import { NOURISH_PROMPT_VERSION } from '$lib/nourish/types';
 import { runScoringPipeline } from '$lib/nourish/scoringEngine.server';
-import { requireMembership } from './membershipCheck';
+import { authenticateNourish, requireMembership } from './membershipCheck';
+import { createAiClient, safeErrorSummary } from '$lib/server/ai';
 
 export const POST: RequestHandler = async ({ request, platform }) => {
 	try {
-		const OPENAI_API_KEY = (platform?.env as any)?.OPENAI_API_KEY || env.OPENAI_API_KEY;
-		if (!OPENAI_API_KEY) {
-			return json({ success: false, error: 'OpenAI API key not configured' }, { status: 500 });
+		const ai = createAiClient(platform);
+		const unavailable = ai.check('nourish-score');
+		if (unavailable) {
+			return json(
+				{ success: false, error: 'OpenAI API key not configured' },
+				{ status: unavailable.category === 'disabled' ? 503 : 500 }
+			);
 		}
 
-		const body = await request.json();
-		const { pubkey, eventId, title, ingredients, tags, servings, recipePubkey, recipeDTag, contentHash } = body;
+		// Read the body ONCE as bytes: the NIP-98 payload hash is computed over
+		// exactly these bytes, and the JSON is parsed from the same buffer.
+		const bodyBytes = new Uint8Array(await request.arrayBuffer());
+		let body: any;
+		try {
+			body = JSON.parse(new TextDecoder().decode(bodyBytes));
+		} catch {
+			return json({ success: false, error: 'Invalid request body' }, { status: 400 });
+		}
+		const { eventId, title, ingredients, tags, servings, recipePubkey, recipeDTag, contentHash } = body;
 
 		// Validate request
 		if (!ingredients || !Array.isArray(ingredients) || ingredients.length === 0) {
@@ -68,12 +86,14 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			);
 		}
 
-		// Membership check (fail-closed)
-		const membershipError = await requireMembership(pubkey, platform);
+		// Identity from the signature, then membership (fail-closed)
+		const auth = await authenticateNourish(request, bodyBytes, platform);
+		if (auth instanceof Response) return auth;
+		const membershipError = await requireMembership(auth.pubkey, platform);
 		if (membershipError) return membershipError;
 
-		// Run the shared scoring pipeline (prompt → OpenAI → parse → validate)
-		const pipelineResult = await runScoringPipeline(OPENAI_API_KEY, {
+		// Run the shared scoring pipeline (prompt → AI → parse → validate)
+		const pipelineResult = await runScoringPipeline(ai, {
 			title,
 			ingredients,
 			tags,
@@ -85,7 +105,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 				{ status: pipelineResult.status }
 			);
 		}
-		const { scores, improvements, ingredientSignals, audienceScores } = pipelineResult;
+		const { scores, improvements, ingredientSignals, audienceScores, macros, labels } =
+			pipelineResult;
 		const ingredient_signals = ingredientSignals;
 
 		// Publish Nourish event to relay (awaited — not fire-and-forget).
@@ -110,11 +131,15 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 						scores,
 						improvements,
 						ingredientSignals: ingredient_signals,
-						audienceScores
+						audienceScores,
+						macros,
+						labels
 					});
-					console.log(`[Nourish] Publish ${published ? 'succeeded' : 'failed'} for ${recipeDTag}`);
+					// No recipe identifier: paired with request timing it would
+					// record which recipe a member was looking at.
+					console.log(`[Nourish] Publish ${published ? 'succeeded' : 'failed'}`);
 				} catch (err) {
-					console.error('[Nourish] Failed to publish event:', err);
+					console.error('[Nourish] Failed to publish event:', safeErrorSummary(err));
 				}
 			}
 		}
@@ -125,6 +150,8 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			improvements,
 			ingredient_signals,
 			audience_scores: audienceScores,
+			...(macros ? { macros } : {}),
+			labels,
 			// Identity fields — let clients cache/reconcile by promptVersion
 			// + contentHash + createdAt instead of inferring from cacheVersion.
 			promptVersion: NOURISH_PROMPT_VERSION,
@@ -132,7 +159,7 @@ export const POST: RequestHandler = async ({ request, platform }) => {
 			createdAt: Math.floor(Date.now() / 1000)
 		});
 	} catch (error: any) {
-		console.error('[Nourish] Error:', error);
+		console.error('[Nourish] Error:', safeErrorSummary(error));
 		return json(
 			{ success: false, error: error.message || 'An unexpected error occurred' },
 			{ status: 500 }

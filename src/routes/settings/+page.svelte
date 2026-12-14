@@ -1,8 +1,11 @@
 <script lang="ts">
   import { browser } from '$app/environment';
-  import { goto } from '$app/navigation';
+  import { goto, afterNavigate } from '$app/navigation';
   import { standardRelays } from '$lib/consts';
   import TrashIcon from 'phosphor-svelte/lib/Trash';
+  import GlobeIcon from 'phosphor-svelte/lib/Globe';
+  import FlameIcon from 'phosphor-svelte/lib/Flame';
+  import ForkKnifeIcon from 'phosphor-svelte/lib/ForkKnife';
   import CopyIcon from 'phosphor-svelte/lib/Copy';
   import CheckIcon from 'phosphor-svelte/lib/Check';
   import WalletIcon from 'phosphor-svelte/lib/Wallet';
@@ -16,9 +19,15 @@
   import Button from '../../components/Button.svelte';
   import Modal from '../../components/Modal.svelte';
   import Accordion from '../../components/Accordion.svelte';
-  import NostrBackupSection from '../../components/NostrBackupSection.svelte';
+  import FreshSettings from '../../components/FreshSettings.svelte';
+  import LazarusRecoverySection from '../../components/LazarusRecoverySection.svelte';
+  import PasskeyVaultSection from '../../components/PasskeyVaultSection.svelte';
+  import AccountNudgeItem from '../../components/AccountNudgeItem.svelte';
+  import { markBackupSaved } from '$lib/accountNudge';
+  import { resolveSecuritySections, resolveDisplayPubkey } from '$lib/securitySections';
   import { nip19 } from 'nostr-tools';
   import { theme, type Theme } from '$lib/themeStore';
+  import LandingThemePicker from '../../components/landing/LandingThemePicker.svelte';
   import { displayCurrency, SUPPORTED_CURRENCIES, type CurrencyCode } from '$lib/currencyStore';
   import { getAuthManager, type NIP46ConnectionInfo } from '$lib/authManager';
   import { signNip98AuthHeader } from '$lib/nip98';
@@ -46,7 +55,15 @@
     MAX_ZAP_MESSAGE_LENGTH
   } from '$lib/autoZapSettings';
   import { hellthreadThreshold } from '$lib/hellthreadFilterSettings';
+  import { hideImagelessRecipesSetting } from '$lib/recipeImageFilterSettings';
   import { timerSettings, saveTimerSettings, loadTimerSettings } from '$lib/timerSettings';
+  import {
+    startSection,
+    loadStartSectionSettings,
+    saveStartSection,
+    type StartSection
+  } from '$lib/startSectionSettings';
+  import { POW_LEVELS, POW_DEFAULT_BITS, powLevelFor } from '$lib/pow';
   import {
     fetchUserTrustProvider,
     publishTrustProvider,
@@ -55,12 +72,13 @@
   } from '$lib/marketplace/kitchens';
   import LightningIcon from 'phosphor-svelte/lib/Lightning';
   import ClockIcon from 'phosphor-svelte/lib/Clock';
+  import HammerIcon from 'phosphor-svelte/lib/Hammer';
   import { getConnectionManager } from '$lib/connectionManager';
   import SparkLogo from '../../components/icons/SparkLogo.svelte';
   import NwcLogo from '../../components/icons/NwcLogo.svelte';
   import WeblnLogo from '../../components/icons/WeblnLogo.svelte';
   import BitcoinConnectLogo from '../../components/icons/BitcoinConnectLogo.svelte';
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { get } from 'svelte/store';
   import MembershipBadge from '../../components/MembershipBadge.svelte';
   import type { MembershipTier } from '$lib/membershipStore';
@@ -77,10 +95,10 @@
 
   const KNOWN_WOT_PROVIDERS = [
     {
-      name: 'nostr.band',
-      description: 'Most widely used trust scoring service on Nostr',
-      pubkey: '6b37f2775a36575c1afe3e1399eb6b4a44793acca040685ac423e84be3aa0e16',
-      relay: 'wss://nip85.nostr.band'
+      name: 'Brainstorm',
+      description: 'Web-of-trust scores via NIP-85 (brainstorm.world)',
+      pubkey: '7f7e197e115741d021f2cf93666dc368ab97b2da63918daf436b8a4ea42d4e52',
+      relay: 'wss://scores.brainstorm.world'
     }
   ];
 
@@ -278,11 +296,35 @@
   let showDisconnectConfirm = false;
   let privateKeyRevealed = false;
 
+  // Live AuthManager session method ('nip07' | 'privateKey' | 'passkey' |
+  // 'nip46' | null). Drives which per-method Security section renders — see
+  // resolveSecuritySections. Distinct from `authMethod` (the persisted
+  // localStorage flag, which only ever holds 'nip46').
+  let sessionMethod: string | null = null;
+
+  // The private key comes from the auth manager (in-memory signer first):
+  // passkey-vault sessions keep the nsec ONLY in memory, so reading
+  // localStorage alone would hide the reveal/export UI from enrolled users.
+  function refreshKeyState() {
+    if (!browser) return;
+    const authManager = getAuthManager();
+    const state = authManager?.getState();
+    sk = authManager?.getSessionPrivateKeyHex() ?? localStorage.getItem('nostrcooking_privateKey');
+    // Live state first: auth flows notify subscribers BEFORE persisting, so
+    // a localStorage-only read here can race the write and miss the pubkey.
+    pk = resolveDisplayPubkey(
+      state?.publicKey,
+      localStorage.getItem('nostrcooking_loggedInPublicKey')
+    );
+    authMethod = localStorage.getItem('nostrcooking_authMethod');
+    sessionMethod = state?.authMethod ?? null;
+  }
+
+  $: securitySection = resolveSecuritySections({ sk, storedAuthMethod: authMethod, sessionMethod });
+
   if (browser) {
     relays = getCurrentRelays();
-    sk = localStorage.getItem('nostrcooking_privateKey');
-    pk = localStorage.getItem('nostrcooking_loggedInPublicKey');
-    authMethod = localStorage.getItem('nostrcooking_authMethod');
+    refreshKeyState();
 
     const authManager = getAuthManager();
     if (authManager) {
@@ -290,15 +332,65 @@
     }
   }
 
+  // The account nudge (and /settings#security links) open Security in place.
+  let securityOpen = false;
+
+  async function openSecurity() {
+    securityOpen = true;
+    await tick();
+    document.getElementById('security')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // Runs on arrival and on same-page hash links (the bell's nudge).
+  afterNavigate(({ to }) => {
+    if (to?.url.hash === '#security') openSecurity();
+  });
+
   onMount(() => {
     updateConnectedRelays();
     fetchNIP65Relays();
     fetchMembershipStatus();
     loadWotProvider();
     loadTimerSettings();
+    loadStartSectionSettings();
     // Update connection status periodically
     const interval = setInterval(updateConnectedRelays, 5000);
-    return () => clearInterval(interval);
+    // Keep the key display in sync with auth changes (e.g. a passkey unlock
+    // or enrollment happening while this page is mounted). On a HARD load of
+    // /settings the page mounts before the layout's onMount has created the
+    // AuthManager (Svelte mounts children first), so a one-shot subscribe
+    // here silently attaches nothing and the post-unlock state change is
+    // never observed — retry briefly until the manager exists.
+    // TODO(follow-up): expose an AuthManager-ready signal from the layout
+    // instead of polling for it here.
+    let unsubAuth: (() => void) | null = null;
+    let authRetry: ReturnType<typeof setInterval> | null = null;
+    const attachAuthSubscription = (): boolean => {
+      const am = getAuthManager();
+      if (!am) return false;
+      unsubAuth = am.subscribe(() => refreshKeyState());
+      refreshKeyState();
+      return true;
+    };
+    if (!attachAuthSubscription()) {
+      let tries = 0;
+      authRetry = setInterval(() => {
+        if (attachAuthSubscription() || ++tries >= 20) {
+          if (authRetry) clearInterval(authRetry);
+          authRetry = null;
+          if (!unsubAuth) {
+            console.warn(
+              '[Settings] AuthManager never became available — session key display may be stale'
+            );
+          }
+        }
+      }, 500);
+    }
+    return () => {
+      clearInterval(interval);
+      if (authRetry) clearInterval(authRetry);
+      unsubAuth?.();
+    };
   });
 
   async function disconnectBunker() {
@@ -342,6 +434,8 @@
 
   // Membership state
   let membershipLoading = false;
+  /** The check itself failed (503/network): show a retry, not the free-tier pitch. */
+  let membershipUnavailable = false;
   let membershipData: {
     found: boolean;
     isActive?: boolean;
@@ -362,6 +456,8 @@
     if (browser) {
       try {
         await navigator.clipboard.writeText(text);
+        // A landed copy of the private key counts as a saved backup.
+        if (keyType === 'private' && pk) markBackupSaved(pk);
         copiedKey = keyType;
         setTimeout(() => {
           copiedKey = '';
@@ -398,9 +494,13 @@
       });
       if (res.ok) {
         membershipData = await res.json();
+        membershipUnavailable = false;
+      } else {
+        membershipUnavailable = true;
       }
     } catch (error) {
       console.error('Failed to fetch membership status:', error);
+      membershipUnavailable = true;
     } finally {
       membershipLoading = false;
     }
@@ -410,13 +510,24 @@
     if (!pk) return;
     portalLoading = true;
     try {
+      // NIP-98 auth proves we own this pubkey. Required, not optional:
+      // the portal is the full billing console, so the endpoint refuses
+      // an unsigned request rather than degrading like check-status.
+      const bodyString = JSON.stringify({
+        pubkey: pk,
+        returnUrl: window.location.href
+      });
       const res = await fetch('/api/stripe/create-portal-session', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          pubkey: pk,
-          returnUrl: window.location.href
-        })
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: await signNip98AuthHeader($ndk, {
+            method: 'POST',
+            url: `${location.origin}/api/stripe/create-portal-session`,
+            bodyString
+          })
+        },
+        body: bodyString
       });
       if (res.ok) {
         const { url } = await res.json();
@@ -429,14 +540,8 @@
     }
   }
 
-  // Theme state
-  let selectedTheme: Theme = 'system';
-
-  if (browser) {
-    theme.subscribe((value) => {
-      selectedTheme = value;
-    });
-  }
+  // Auto-subscribe so client navigation releases the appearance listener.
+  $: selectedTheme = $theme;
 
   function handleThemeChange(newTheme: Theme) {
     selectedTheme = newTheme;
@@ -512,16 +617,59 @@
         return 'Unknown';
     }
   }
+
+  // How the member paid, in the member's words rather than ours. Never render
+  // the stored value: it carries our processor's name ('lightning_strike') and
+  // internal states ('lightning_simulated') that mean nothing to the person
+  // reading their own membership record.
+  //
+  // The vocabulary is the member-relay ledger's, not this repo's. Four of these
+  // are writable by hand from the pantry admin's Payment Method dropdown
+  // (member-relay admin/public/index.html:527-532), and 'lightning' is the
+  // default parameter on POST /api/members (api/index.ts:205) — so it is the
+  // likeliest value in the whole column, not an edge case. Labels here match
+  // that dropdown's wording so a member and an admin read the same word off the
+  // same record.
+  function getPaymentMethodName(method: string | undefined | null): string {
+    switch (method) {
+      case 'stripe':
+      case 'card':
+        return 'Credit Card';
+      case 'lightning_strike':
+      case 'lightning':
+        return 'Lightning';
+      case 'onchain':
+      case 'bitcoin':
+        return 'On-chain';
+      case 'gift':
+        return 'Complimentary';
+      case 'manual':
+        // Says only what is certain: a person entered this record. It must not
+        // read as 'Complimentary' — whether money moved is a separate question
+        // and conflating them would erase the distinction the ledger needs.
+        return 'Recorded manually';
+      case 'lightning_simulated':
+        // Deliberately not 'Lightning'. A record written by the simulation
+        // endpoint must not tell a member they paid for something.
+        return 'Lightning (simulated)';
+      default:
+        // Absent means no payment method; present-but-unmapped means one we
+        // have no label for yet, which is not the same thing as none.
+        return method ? 'Other' : 'None';
+    }
+  }
 </script>
 
 <svelte:head>
   <title>Settings - zap.cooking</title>
 </svelte:head>
 
-<div class="max-w-2xl mx-auto">
+<div class="max-w-2xl">
   <h1 class="mb-6">Settings</h1>
 
   <div class="flex flex-col gap-4">
+    <AccountNudgeItem where="settings" on:act={openSecurity} />
+
     <!-- Appearance Section -->
     <Accordion title="Appearance" open={true}>
       <div class="flex flex-col gap-4">
@@ -530,14 +678,15 @@
           <p class="text-xs text-caption mb-3">Choose how Zap.Cooking looks to you.</p>
         </div>
 
-        <div class="flex gap-2">
+        <div class="flex gap-2" role="group" aria-label="Color mode">
           <button
             type="button"
             class="px-4 py-2 rounded-full text-sm font-medium transition-colors
               {selectedTheme === 'light'
-              ? 'bg-primary text-white'
+              ? 'bg-action text-on-action'
               : 'bg-secondary hover:bg-accent-gray'}"
             style={selectedTheme !== 'light' ? 'color: var(--color-text-primary)' : ''}
+            aria-pressed={selectedTheme === 'light'}
             on:click={() => handleThemeChange('light')}
           >
             Light
@@ -546,9 +695,10 @@
             type="button"
             class="px-4 py-2 rounded-full text-sm font-medium transition-colors
               {selectedTheme === 'dark'
-              ? 'bg-primary text-white'
+              ? 'bg-action text-on-action'
               : 'bg-secondary hover:bg-accent-gray'}"
             style={selectedTheme !== 'dark' ? 'color: var(--color-text-primary)' : ''}
+            aria-pressed={selectedTheme === 'dark'}
             on:click={() => handleThemeChange('dark')}
           >
             Dark
@@ -557,13 +707,72 @@
             type="button"
             class="px-4 py-2 rounded-full text-sm font-medium transition-colors
               {selectedTheme === 'system'
-              ? 'bg-primary text-white'
+              ? 'bg-action text-on-action'
               : 'bg-secondary hover:bg-accent-gray'}"
             style={selectedTheme !== 'system' ? 'color: var(--color-text-primary)' : ''}
+            aria-pressed={selectedTheme === 'system'}
             on:click={() => handleThemeChange('system')}
           >
             System
           </button>
+        </div>
+
+        <LandingThemePicker label="Style" inApp />
+
+        <!-- Start section: where the app opens on sign-in or a cold visit.
+             Saved per account (NIP-78) with local + cookie mirrors, so the
+             `/` redirect and post-login goto() both honor it — see
+             $lib/startSectionSettings.ts. -->
+        <div
+          class="pt-4 flex flex-col gap-3"
+          style="border-top: 1px solid var(--color-input-border);"
+        >
+          <div>
+            <p class="text-sm font-medium mb-3" style="color: var(--color-text-primary)">Start section</p>
+            <p class="text-xs text-caption mb-3">Where the app takes you when you sign in or open zap.cooking.</p>
+          </div>
+
+          <div class="flex flex-wrap gap-2" role="group" aria-label="Start section">
+            <button
+              type="button"
+              aria-pressed={$startSection === 'explore'}
+              class="flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium transition-colors
+                {$startSection === 'explore'
+                ? 'bg-action text-on-action'
+                : 'bg-secondary hover:bg-accent-gray'}"
+              style={$startSection !== 'explore' ? 'color: var(--color-text-primary)' : ''}
+              on:click={() => saveStartSection('explore')}
+            >
+              <GlobeIcon size={16} />
+              Explore
+            </button>
+            <button
+              type="button"
+              aria-pressed={$startSection === 'feed'}
+              class="flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium transition-colors
+                {$startSection === 'feed'
+                ? 'bg-action text-on-action'
+                : 'bg-secondary hover:bg-accent-gray'}"
+              style={$startSection !== 'feed' ? 'color: var(--color-text-primary)' : ''}
+              on:click={() => saveStartSection('feed')}
+            >
+              <FlameIcon size={16} />
+              Feed
+            </button>
+            <button
+              type="button"
+              aria-pressed={$startSection === 'recipes'}
+              class="flex items-center gap-1.5 px-4 py-2 rounded-full text-sm font-medium transition-colors
+                {$startSection === 'recipes'
+                ? 'bg-action text-on-action'
+                : 'bg-secondary hover:bg-accent-gray'}"
+              style={$startSection !== 'recipes' ? 'color: var(--color-text-primary)' : ''}
+              on:click={() => saveStartSection('recipes')}
+            >
+              <ForkKnifeIcon size={16} />
+              Recipes
+            </button>
+          </div>
         </div>
       </div>
     </Accordion>
@@ -577,7 +786,7 @@
           <div class="flex items-center justify-between">
             <div class="flex-1">
               <div class="flex items-center gap-2">
-                <ClockIcon size={18} class="text-orange-500" />
+                <ClockIcon size={18} class="text-primary" />
                 <span class="font-medium" style="color: var(--color-text-primary)">Send countdown</span>
               </div>
               <p class="text-sm text-caption mt-1">Shows a timer before posting so you can cancel or send immediately.</p>
@@ -587,10 +796,10 @@
               role="switch"
               aria-checked={$timerSettings.postCountdownEnabled}
               aria-label="Enable send countdown"
-              class="relative w-12 h-7 rounded-full transition-colors cursor-pointer {$timerSettings.postCountdownEnabled ? 'bg-orange-500' : 'bg-gray-300 dark:bg-gray-600'}"
+              class="relative w-12 h-7 rounded-full transition-colors cursor-pointer {$timerSettings.postCountdownEnabled ? 'bg-action' : 'bg-[var(--color-input-border)]'}"
               on:click={() => saveTimerSettings({ ...$timerSettings, postCountdownEnabled: !$timerSettings.postCountdownEnabled })}
             >
-              <span class="absolute top-1 left-1 w-5 h-5 bg-white rounded-full shadow transition-transform {$timerSettings.postCountdownEnabled ? 'translate-x-5' : ''}"></span>
+              <span class="absolute top-1 left-1 w-5 h-5 bg-on-action rounded-full shadow transition-transform {$timerSettings.postCountdownEnabled ? 'translate-x-5' : ''}"></span>
             </button>
           </div>
 
@@ -602,7 +811,7 @@
                   <button
                     type="button"
                     aria-pressed={$timerSettings.postCountdownSecs === secs}
-                    class="px-3 py-1.5 rounded-full text-sm font-medium transition-colors {$timerSettings.postCountdownSecs === secs ? 'bg-orange-500 text-white' : 'bg-secondary hover:bg-accent-gray'}"
+                    class="px-3 py-1.5 rounded-full text-sm font-medium transition-colors {$timerSettings.postCountdownSecs === secs ? 'bg-action text-on-action' : 'bg-secondary hover:bg-accent-gray'}"
                     style={$timerSettings.postCountdownSecs !== secs ? 'color: var(--color-text-primary)' : ''}
                     on:click={() => saveTimerSettings({ ...$timerSettings, postCountdownSecs: secs })}
                   >{secs}s</button>
@@ -620,12 +829,85 @@
                   role="switch"
                   aria-checked={$timerSettings.postCountdownIncludesReplies}
                   aria-label="Apply countdown to replies"
-                  class="relative w-12 h-7 rounded-full transition-colors cursor-pointer {$timerSettings.postCountdownIncludesReplies ? 'bg-orange-500' : 'bg-gray-300 dark:bg-gray-600'}"
+                  class="relative w-12 h-7 rounded-full transition-colors cursor-pointer {$timerSettings.postCountdownIncludesReplies ? 'bg-action' : 'bg-[var(--color-input-border)]'}"
                   on:click={() => saveTimerSettings({ ...$timerSettings, postCountdownIncludesReplies: !$timerSettings.postCountdownIncludesReplies })}
                 >
-                  <span class="absolute top-1 left-1 w-5 h-5 bg-white rounded-full shadow transition-transform {$timerSettings.postCountdownIncludesReplies ? 'translate-x-5' : ''}"></span>
+                  <span class="absolute top-1 left-1 w-5 h-5 bg-on-action rounded-full shadow transition-transform {$timerSettings.postCountdownIncludesReplies ? 'translate-x-5' : ''}"></span>
                 </button>
               </div>
+            </div>
+          {/if}
+        </div>
+
+        <!-- Proof of work. Off by default, because unlike every other setting
+             here this one spends the user's own time before each post rather
+             than costing nothing. -->
+        <div class="p-4 rounded-xl" style="border: 1px solid var(--color-input-border);">
+          <div class="flex items-center justify-between">
+            <div class="flex-1">
+              <div class="flex items-center gap-2">
+                <HammerIcon size={18} class="text-primary" />
+                <span class="font-medium" style="color: var(--color-text-primary)"
+                  >Proof of work</span
+                >
+              </div>
+              <p class="text-sm text-caption mt-1">
+                Mines a NIP-13 nonce into each note before it is signed. Relays and clients
+                that weigh proof of work will rank or accept your notes accordingly.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={$timerSettings.powBits !== null}
+              aria-label="Enable proof of work"
+              class="relative w-12 h-7 rounded-full transition-colors cursor-pointer {$timerSettings.powBits !==
+              null
+                ? 'bg-action'
+                : 'bg-[var(--color-input-border)]'}"
+              on:click={() =>
+                saveTimerSettings({
+                  ...$timerSettings,
+                  powBits: $timerSettings.powBits === null ? POW_DEFAULT_BITS : null
+                })}
+            >
+              <span
+                class="absolute top-1 left-1 w-5 h-5 bg-on-action rounded-full shadow transition-transform {$timerSettings.powBits !==
+                null
+                  ? 'translate-x-5'
+                  : ''}"
+              ></span>
+            </button>
+          </div>
+
+          {#if $timerSettings.powBits !== null}
+            <div class="mt-4 pt-4 border-t" style="border-color: var(--color-input-border);">
+              <p class="text-sm font-medium mb-2" style="color: var(--color-text-primary)">
+                Difficulty
+              </p>
+              <div class="flex gap-2 flex-wrap">
+                {#each POW_LEVELS as level (level.bits)}
+                  <button
+                    type="button"
+                    aria-pressed={$timerSettings.powBits === level.bits}
+                    class="px-3 py-1.5 rounded-full text-sm font-medium transition-colors {$timerSettings.powBits ===
+                    level.bits
+                      ? 'bg-action text-on-action'
+                      : 'bg-secondary hover:bg-accent-gray'}"
+                    style={$timerSettings.powBits !== level.bits
+                      ? 'color: var(--color-text-primary)'
+                      : ''}
+                    on:click={() => saveTimerSettings({ ...$timerSettings, powBits: level.bits })}
+                  >{level.bits} bits</button>
+                {/each}
+              </div>
+              <!-- Each step is two bits, which is four times the work, so the
+                   line under the chips carries what the rung costs — the half
+                   a number cannot say. -->
+              <p class="text-xs text-caption mt-2">
+                {powLevelFor($timerSettings.powBits).cost} Each step up is four times the work,
+                and the composer can still change it per note.
+              </p>
             </div>
           {/if}
         </div>
@@ -639,9 +921,7 @@
           <div class="text-sm text-caption italic">Loading membership status...</div>
         {:else if membershipData?.found && membershipData.member}
           {@const member = membershipData.member}
-          {@const validTier = ['open', 'cook_plus', 'pro_kitchen', 'founders'].includes(member.tier)
-            ? member.tier
-            : 'cook_plus'}
+          {@const validTier = member.tier || 'open'}
           {@const expiryDate = new Date(member.subscription_end)}
 
           <!-- Current Plan + Details -->
@@ -676,11 +956,7 @@
             <div class="flex justify-between">
               <span class="text-caption">Payment</span>
               <span style="color: var(--color-text-primary)">
-                {member.payment_method === 'stripe' || member.payment_method === 'card'
-                  ? 'Credit Card'
-                  : member.payment_method === 'bitcoin'
-                    ? 'Bitcoin'
-                    : member.payment_method || 'None'}
+                {getPaymentMethodName(member.payment_method)}
               </span>
             </div>
           </div>
@@ -714,6 +990,11 @@
             </div>
             <Button on:click={() => goto('/membership')}>Renew Membership</Button>
           {/if}
+        {:else if membershipUnavailable}
+          <div class="p-4 rounded-xl text-center" style="border: 1px solid var(--color-input-border);">
+            <p class="text-sm" style="color: var(--color-text-secondary)">We couldn't load your membership right now.</p>
+          </div>
+          <Button on:click={fetchMembershipStatus}>Try again</Button>
         {:else}
           <!-- No membership / Free tier -->
           <div
@@ -772,7 +1053,7 @@
                           weight="fill"
                           class={connectedRelaySet.has(normalizeRelayUrl(relay))
                             ? 'text-green-500'
-                            : 'text-gray-400'}
+                            : 'text-caption'}
                         />
                         <span
                           class="text-xs font-mono truncate"
@@ -797,7 +1078,7 @@
                           weight="fill"
                           class={connectedRelaySet.has(normalizeRelayUrl(relay))
                             ? 'text-green-500'
-                            : 'text-gray-400'}
+                            : 'text-caption'}
                         />
                         <span
                           class="text-xs font-mono truncate"
@@ -822,7 +1103,7 @@
                           weight="fill"
                           class={connectedRelaySet.has(normalizeRelayUrl(relay))
                             ? 'text-green-500'
-                            : 'text-gray-400'}
+                            : 'text-caption'}
                         />
                         <span
                           class="text-xs font-mono truncate"
@@ -857,7 +1138,7 @@
                   weight="fill"
                   class={connectedRelaySet.has(normalizeRelayUrl(relay))
                     ? 'text-green-500'
-                    : 'text-gray-400'}
+                    : 'text-caption'}
                 />
                 <span
                   class="flex-1 text-xs font-mono truncate"
@@ -978,7 +1259,7 @@
                     >Active</span
                   >
                 {:else if $weblnConnected}
-                  <span class="text-xs px-2 py-1 rounded-full bg-gray-500/20 text-gray-500"
+                  <span class="text-xs px-2 py-1 rounded-full bg-input text-caption"
                     >Paused</span
                   >
                 {/if}
@@ -1018,7 +1299,7 @@
           <div class="flex items-center justify-between">
             <div class="flex-1">
               <div class="font-medium" style="color: var(--color-text-primary)">Wallet Widget</div>
-              <p class="text-sm text-caption mt-1">Show the wallet widget in the top navigation.</p>
+              <p class="text-sm text-caption mt-1">Show the wallet widget in the sidebar.</p>
             </div>
             <button
               role="switch"
@@ -1027,12 +1308,12 @@
               class="relative w-12 h-7 rounded-full transition-colors {hasNavWallet
                 ? 'cursor-pointer'
                 : 'cursor-not-allowed'} {$navBalanceVisible
-                ? 'bg-amber-500'
-                : 'bg-gray-300 dark:bg-gray-600'}"
+                ? 'bg-action'
+                : 'bg-[var(--color-input-border)]'}"
               on:click={() => hasNavWallet && setNavBalanceVisible(!$navBalanceVisible)}
             >
               <span
-                class="absolute top-1 left-1 w-5 h-5 bg-white rounded-full shadow transition-transform {$navBalanceVisible
+                class="absolute top-1 left-1 w-5 h-5 bg-on-action rounded-full shadow transition-transform {$navBalanceVisible
                   ? 'translate-x-5'
                   : ''}"
               ></span>
@@ -1074,12 +1355,12 @@
               class="relative w-12 h-7 rounded-full transition-colors {hasInAppWallet
                 ? 'cursor-pointer'
                 : 'cursor-not-allowed'} {$oneTapZapEnabled && hasInAppWallet
-                ? 'bg-amber-500'
-                : 'bg-gray-300 dark:bg-gray-600'}"
+                ? 'bg-action'
+                : 'bg-[var(--color-input-border)]'}"
               on:click={() => hasInAppWallet && setOneTapZapEnabled(!$oneTapZapEnabled)}
             >
               <span
-                class="absolute top-1 left-1 w-5 h-5 bg-white rounded-full shadow transition-transform {$oneTapZapEnabled
+                class="absolute top-1 left-1 w-5 h-5 bg-on-action rounded-full shadow transition-transform {$oneTapZapEnabled
                   ? 'translate-x-5'
                   : ''}"
               ></span>
@@ -1174,7 +1455,7 @@
               type="button"
               class="px-3 py-1.5 rounded-full text-sm font-medium transition-colors
                 {selectedCurrency === currency.code
-                ? 'bg-primary text-white'
+                ? 'bg-action text-on-action'
                 : 'bg-secondary hover:bg-accent-gray'}"
               style={selectedCurrency !== currency.code ? 'color: var(--color-text-primary)' : ''}
               on:click={() => handleCurrencyChange(currency.code)}
@@ -1227,7 +1508,46 @@
             <span>Very strict</span>
           </div>
         </div>
+
+        <!-- Hide recipes without images -->
+        <div
+          class="p-4 rounded-xl"
+          style="border: 1px solid var(--color-input-border);"
+        >
+          <div class="flex items-center justify-between">
+            <div class="flex-1 pr-4">
+              <span class="font-medium" style="color: var(--color-text-primary)"
+                >Hide recipes without images</span
+              >
+              <p class="text-sm text-caption mt-1">
+                Keep recipe grids to recipes with a working cover photo. Cards whose cover fails
+                to load are removed too.
+              </p>
+            </div>
+            <button
+              role="switch"
+              aria-checked={$hideImagelessRecipesSetting}
+              aria-label="Hide recipes without images"
+              class="relative w-12 h-7 rounded-full transition-colors cursor-pointer {$hideImagelessRecipesSetting
+                ? 'bg-action'
+                : 'bg-[var(--color-input-border)]'}"
+              on:click={() =>
+                hideImagelessRecipesSetting.setEnabled(!$hideImagelessRecipesSetting)}
+            >
+              <span
+                class="absolute top-1 left-1 w-5 h-5 bg-on-action rounded-full shadow transition-transform {$hideImagelessRecipesSetting
+                  ? 'translate-x-5'
+                  : ''}"
+              ></span>
+            </button>
+          </div>
+        </div>
       </div>
+    </Accordion>
+
+    <!-- Fresh Section: special-card choices (device-local) -->
+    <Accordion title="Fresh" open={false}>
+      <FreshSettings />
     </Accordion>
 
     <!-- Web of Trust Section -->
@@ -1360,7 +1680,7 @@
             <button
               type="button"
               class="w-full py-2 rounded-lg font-medium text-sm transition-colors"
-              style="background-color: var(--color-accent); color: white;"
+              style="background-color: var(--color-action); color: var(--color-on-action);"
               on:click={saveWotProvider}
               disabled={wotSaving}
             >
@@ -1384,13 +1704,13 @@
       </div>
     </Accordion>
 
-    <!-- Nostr Backup Section -->
-    <Accordion title="Nostr Backup" open={false}>
-      <NostrBackupSection />
+    <!-- Data Recovery (Lazarus): relay-history recovery of clobbered lists -->
+    <Accordion title="Data Recovery" open={false}>
+      <LazarusRecoverySection />
     </Accordion>
 
     <!-- Security Section -->
-    <Accordion title="Security" open={false}>
+    <Accordion id="security" title="Security" bind:open={securityOpen}>
       <div class="flex flex-col gap-5">
         <!-- Public Key -->
         <div>
@@ -1410,7 +1730,7 @@
                 type="button"
                 class="px-3 py-2 bg-secondary hover:bg-accent-gray rounded-lg text-sm transition-colors flex items-center gap-1.5"
                 style="color: var(--color-text-primary)"
-                on:click={() => copyToClipboard(nip19.npubEncode(pk), 'public')}
+                on:click={() => pk && copyToClipboard(nip19.npubEncode(pk), 'public')}
               >
                 {#if copiedKey === 'public'}
                   <CheckIcon size={16} class="text-green-500" />
@@ -1424,8 +1744,13 @@
           {/if}
         </div>
 
-        <!-- Private Key -->
-        {#if sk}
+        <!-- Passkey Vault: enroll/enrolled UI for nsec sessions; a one-line explanation when gated
+             (native, off-domain, no WebAuthn/PRF, extension/bunker session, foreign record);
+             nothing only when logged out -->
+        <PasskeyVaultSection on:changed={refreshKeyState} />
+
+        <!-- Private Key (legacy plaintext OR unlocked passkey session) -->
+        {#if securitySection === 'privateKey'}
           <div class="border-t border-[var(--color-input-border)] pt-5">
             <p class="text-sm font-medium mb-1 text-red-500">Private Key (nsec)</p>
             <p class="text-xs text-caption mb-3">Never share this with anyone. Keep it secret.</p>
@@ -1496,7 +1821,7 @@
               </button>
             {/if}
           </div>
-        {:else if authMethod === 'nip46'}
+        {:else if securitySection === 'nip46'}
           <div class="border-t border-[var(--color-input-border)] pt-5">
             <div class="flex items-center gap-2 mb-2">
               <ShieldCheckIcon size={18} class="text-green-500" weight="fill" />
@@ -1509,7 +1834,7 @@
               app.
             </p>
           </div>
-        {:else if pk}
+        {:else if securitySection === 'nip07'}
           <div class="border-t border-[var(--color-input-border)] pt-5">
             <div class="flex items-center gap-2 mb-2">
               <ShieldCheckIcon size={18} class="text-green-500" weight="fill" />
@@ -1570,6 +1895,27 @@
             </button>
           </div>
         {/if}
+
+        <!-- Account deletion. Moved here from the site footer, where it sat
+             between "Safety" and "Disclosure" as an ordinary utility link —
+             an irreversible account action doesn't belong next to the terms
+             and privacy links, and it's what people look for in Settings. -->
+        <div class="border-t border-[var(--color-input-border)] pt-5">
+          <p class="text-sm font-medium mb-1" style="color: var(--color-text-primary)">
+            Delete Account
+          </p>
+          <p class="text-xs text-caption mb-3">
+            Request removal of your account data from zap.cooking. Your Nostr identity and any
+            notes already published to relays are not affected — they aren't ours to delete.
+          </p>
+          <a
+            href="/delete-account"
+            class="inline-flex items-center gap-1.5 px-4 py-2 bg-red-500/10 hover:bg-red-500/20 text-red-500 rounded-lg text-sm font-medium transition-colors"
+          >
+            <TrashIcon size={16} />
+            Delete Account
+          </a>
+        </div>
       </div>
     </Accordion>
   </div>

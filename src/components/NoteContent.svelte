@@ -1,16 +1,30 @@
 <script lang="ts">
   import { nip19 } from 'nostr-tools';
+  import { scanNostrRefs, type ScannedRef } from '$lib/nostrRefScan';
+  import { truncateAtUrlBoundary } from '$lib/noteTruncate';
   import { goto } from '$app/navigation';
   import type { NDKEvent } from '@nostr-dev-kit/ndk';
+  import { ndk } from '$lib/nostr';
+  import { GATED_RECIPE_KIND, RECIPE_TAGS } from '$lib/consts';
+  import { VIDEO_KINDS } from '$lib/nip71';
   import ProfileLink from './ProfileLink.svelte';
   import NoteEmbed from './NoteEmbed.svelte';
   import NofferButton from './clink/NofferButton.svelte';
   import LinkPreview from './LinkPreview.svelte';
   import VideoPreview from './VideoPreview.svelte';
+  import TwitterEmbed from './TwitterEmbed.svelte';
+  import YouTubeEmbed from './YouTubeEmbed.svelte';
   import MediaCarousel from './MediaCarousel.svelte';
+  import CheffyMediaReview from './CheffyMediaReview.svelte';
   import { processContentWithProfiles } from '$lib/contentProcessor';
+  import { isImageUrl, isVideoUrl, filterImageUrls } from '$lib/imageUrls';
+  import { isBlossomUri } from '$lib/blossomUri';
+  import { resolveBlossomUri } from '$lib/blossomUriResolver';
+  import { browser } from '$app/environment';
+  import { imetaAltByUrl, parseImeta } from '$lib/feed/imeta';
   import MediaLightbox from './MediaLightbox.svelte';
   import LightningInvoiceCard from './LightningInvoiceCard.svelte';
+  import QuotesIcon from 'phosphor-svelte/lib/Quotes';
 
   export let content: string;
   export let className: string = '';
@@ -18,7 +32,8 @@
   export let showNostrEmbeds: boolean = true;
   export let embedDepth: number = 0; // Track nesting depth to prevent infinite recursion
   export let collapsible: boolean = true; // Enable collapsible long content
-  export let maxLength: number = 500; // Character limit before collapse
+  export let maxLength: number = 1000; // Character limit before collapse — was 500, then 1500; 1000 keeps long recipes expandable without dominating the feed
+  export let event: NDKEvent | undefined = undefined;
 
   let isExpanded: boolean = false;
 
@@ -38,63 +53,118 @@
     selectedImageIndex = 0;
   }
 
-  // Extract all image URLs from parsed content for navigation
-  function extractImageUrls(parts: any[]): string[] {
-    return parts
-      .filter((part) => part.type === 'url' && part.url && isImageUrl(part.url))
-      .map((part) => part.url);
-  }
+  // Image URLs from parsed content, deduplicated ($lib/imageUrls is the
+  // shared source of truth for detection). Dedup keeps the lightbox
+  // correct for notes that post the same image twice: every open site
+  // resolves its pane via allImageUrls.indexOf(url), so both rendered
+  // occurrences land on the single pane that shows that image.
+  $: allImageUrls = filterImageUrls(
+    finalParsedContent
+      .filter((part: any) => part.type === 'url' && part.url && !part.bare)
+      .map((p: any) => p.url)
+  );
 
-  // Update allImageUrls when content changes
-  $: allImageUrls = extractImageUrls(finalParsedContent);
+  // NIP-92 imeta alt text, keyed by media URL, for screen readers.
+  $: altByUrl = event ? imetaAltByUrl(event) : new Map();
 
-  // Image extensions to detect
-  const IMAGE_EXTENSIONS = /\.(jpg|jpeg|png|gif|webp|svg|bmp|avif)(\?.*)?$/i;
-  const VIDEO_EXTENSIONS = /\.(mp4|webm|mov|avi|mkv)(\?.*)?$/i;
-
-  function isImageUrl(url: string): boolean {
-    try {
-      const urlObj = new URL(url);
-      // Check extension
-      if (IMAGE_EXTENSIONS.test(urlObj.pathname)) return true;
-      // Check common image hosting patterns
-      if (urlObj.hostname.includes('image.nostr.build')) return true;
-      if (urlObj.hostname.includes('nostr.build') && urlObj.pathname.includes('/i/')) return true;
-      if (urlObj.hostname.includes('imgur.com')) return true;
-      if (urlObj.hostname.includes('imgproxy')) return true;
-      if (urlObj.hostname.includes('primal.b-cdn.net')) return true;
-      if (urlObj.hostname.includes('media.tenor.com')) return true;
-      if (urlObj.hostname.includes('i.ibb.co')) return true;
-      return false;
-    } catch {
-      return false;
+  // BUD-10 `blossom:` URIs name no server — resolve each one to a concrete
+  // https URL before any media tag uses it as src. Everything else stays
+  // keyed by the original URI (alt text, lightbox pane indexing), so only
+  // the src goes through `srcOf`.
+  let resolvedBlossomUrls: Record<string, string> = {};
+  let pendingBlossomResolutions: Record<string, Promise<string | null> | undefined> = {};
+  $: srcOf = (url: string) => resolvedBlossomUrls[url] ?? url;
+  $: blossomMediaUrls = [...new Set(allImageUrls.filter(isBlossomUri))];
+  $: kickBlossomResolution(blossomMediaUrls);
+  function kickBlossomResolution(urls: string[]) {
+    if (!browser) return;
+    for (const url of urls) {
+      if (resolvedBlossomUrls[url] || pendingBlossomResolutions[url]) continue;
+      const task = resolveBlossomUri(url).then((hit) => {
+        delete pendingBlossomResolutions[url];
+        if (hit && resolvedBlossomUrls[url] !== hit) {
+          resolvedBlossomUrls = { ...resolvedBlossomUrls, [url]: hit };
+        }
+        return hit;
+      });
+      pendingBlossomResolutions[url] = task;
     }
   }
 
-  function isVideoUrl(url: string): boolean {
-    try {
-      const urlObj = new URL(url);
-      return VIDEO_EXTENSIONS.test(urlObj.pathname);
-    } catch {
-      return false;
-    }
-  }
+  $: blurhashByUrl = event
+    ? new Map(
+        parseImeta(event)
+          .filter((m) => m.blurhash)
+          .map((m) => [m.url, m.blurhash as string])
+      )
+    : new Map();
+
 
   function handleImageError(e: Event) {
     const target = e.target as HTMLImageElement;
     if (target) target.style.display = 'none';
   }
 
-  function isMediaPart(part?: { type?: string; url?: string }): boolean {
+  // x.com/USER/status/ID or twitter.com/USER/status/ID, tolerating a
+  // trailing /photo/1, /video/1, or query string.
+  const TWITTER_STATUS_RE =
+    /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/[^/]+\/status(?:es)?\/\d+/i;
+  const isTwitterStatus = (url?: string): boolean => !!url && TWITTER_STATUS_RE.test(url);
+
+  // Parse a start-time token (?t= / &start=) into seconds. Accepts a bare
+  // number ("90") or a duration ("1m30s", "1h2m3s").
+  function parseYouTubeStart(t: string | null): number {
+    if (!t) return 0;
+    if (/^\d+$/.test(t)) return parseInt(t, 10);
+    const m = t.match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/);
+    if (!m || !m[0]) return 0;
+    return (+(m[1] || 0)) * 3600 + (+(m[2] || 0)) * 60 + (+(m[3] || 0));
+  }
+
+  // Extract a YouTube video id (+ optional start offset) from the common URL
+  // shapes: youtu.be/ID, youtube.com/watch?v=ID, /embed/ID, /shorts/ID,
+  // /live/ID, /v/ID. Returns null for anything that isn't a YouTube video.
+  function parseYouTube(url: string): { id: string; start: number } | null {
+    let u: URL;
+    try {
+      // Notes sometimes carry HTML-escaped query separators (`&amp;t=`);
+      // unescape them so searchParams sees `t`/`start` rather than `amp;t`.
+      u = new URL(url.replace(/&amp;/g, '&'));
+    } catch {
+      return null;
+    }
+    const host = u.hostname.replace(/^www\./, '');
+    let id = '';
+    if (host === 'youtu.be') {
+      id = u.pathname.slice(1).split('/')[0];
+    } else if (
+      host === 'youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'music.youtube.com' ||
+      host === 'youtube-nocookie.com'
+    ) {
+      if (u.pathname === '/watch') {
+        id = u.searchParams.get('v') || '';
+      } else {
+        const m = u.pathname.match(/^\/(?:embed|shorts|live|v)\/([^/?#]+)/);
+        if (m) id = m[1];
+      }
+    }
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return null;
+    return { id, start: parseYouTubeStart(u.searchParams.get('t') || u.searchParams.get('start')) };
+  }
+
+  const isYouTube = (url?: string): boolean => !!url && parseYouTube(url) !== null;
+
+  function isMediaPart(part?: { type?: string; url?: string; bare?: boolean }): boolean {
     return Boolean(
-      part?.type === 'url' && part.url && (isImageUrl(part.url) || isVideoUrl(part.url))
+      part?.type === 'url' && !part.bare && part.url && (isImageUrl(part.url) || isVideoUrl(part.url))
     );
   }
 
-  // Collapse runs of consecutive media URLs (ignoring the whitespace
-  // between them) into a single `media-gallery` part so they render as
-  // a swipeable carousel instead of a vertical stack. Lone media items
-  // keep their inline rendering.
+  // Collapse media URLs (and consecutive runs, ignoring whitespace between
+  // them) into `media-gallery` parts so single photos and galleries share
+  // the same full-width rendering and lightbox behavior.
   function groupMediaRuns(parts: any[]): any[] {
     const out: any[] = [];
     let i = 0;
@@ -122,11 +192,9 @@
           }
           break;
         }
-        if (urls.length > 1) {
-          out.push({ type: 'media-gallery', urls, key: `gallery-${part.key ?? i}` });
-          i = j;
-          continue;
-        }
+        out.push({ type: 'media-gallery', urls, key: `gallery-${part.key ?? i}` });
+        i = j;
+        continue;
       }
       out.push(part);
       i++;
@@ -134,7 +202,27 @@
     return out;
   }
 
-  function isBlockPart(part?: { type?: string; prefix?: string; url?: string }) {
+  // A URL "on a bare line" owns its whole line: nothing but whitespace
+  // before or after it on that line. Such a URL keeps its preview card in
+  // place; a URL typed mid-sentence (#989) renders as an inline link and
+  // its card moves to the end of the note (trailingPreviewUrls).
+  function isOwnLineUrl(text: string, index: number, length: number): boolean {
+    const lineStart = text.lastIndexOf('\n', index) + 1;
+    const lineEndAt = text.indexOf('\n', index + length);
+    const lineEnd = lineEndAt === -1 ? text.length : lineEndAt;
+    return (
+      WHITESPACE_ONLY.test(text.slice(lineStart, index)) &&
+      WHITESPACE_ONLY.test(text.slice(index + length, lineEnd))
+    );
+  }
+
+  function isBlockPart(part?: {
+    type?: string;
+    prefix?: string;
+    url?: string;
+    bare?: boolean;
+    ownLine?: boolean;
+  }) {
     if (!part?.type) return false;
     if (part.type === 'nostr') {
       // nevent1, note1, and naddr1 are all block-level embedded content
@@ -142,19 +230,24 @@
     }
     if (part.type === 'url') {
       if (!part.url) return false;
-      return isImageUrl(part.url) || isVideoUrl(part.url) || showLinkPreviews;
+      // Bare domains stay inline links — a fuzzy match is an inference, and
+      // it must never grow into a media gallery or a preview card.
+      if (part.bare) return false;
+      // Media and video embeds keep their block treatment wherever they
+      // appear: authors nearly always put those on their own lines, and
+      // shrinking them to inline text would hide the content.
+      if (isImageUrl(part.url) || isVideoUrl(part.url) || isYouTube(part.url)) return true;
+      // A link preview card stays in place only when the URL owns its line.
+      // A URL typed mid-sentence (#989) renders as an inline link instead;
+      // its card is collected at the end of the note (trailingPreviewUrls)
+      // so it never interrupts the sentence.
+      return showLinkPreviews && part.ownLine === true;
     }
     return false;
   }
 
   // Parse content and create clickable links for URLs, hashtags, and nostr references
-  function parseContent(text: string) {
-    // Include naddr1 for addressable events (recipes, long-form content).
-    // noffer1 (CLINK static offers) is detected both as a bare token and with
-    // the optional `nostr:` prefix — when present we render an inline "⚡ Pay"
-    // pill (NofferButton) instead of treating it as plain text.
-    const urlRegex =
-      /(https?:\/\/[^\s]+)|nostr:(nevent1|note1|npub1|nprofile1|naddr1|noffer1)([023456789acdefghjklmnpqrstuvwxyz]+)|\b(noffer1)([023456789acdefghjklmnpqrstuvwxyz]{6,})/g;
+  function parseContent(text: string, tags?: string[][]) {
     const hashtagRegex = /#[\w]+/g;
 
     const parts = [];
@@ -162,46 +255,9 @@
     let match;
     let keyCounter = 0;
 
-    // First find URLs and nostr references
-    const urlMatches: Array<{
-      index: number;
-      content: string;
-      type: 'url' | 'nostr';
-      url?: string;
-      prefix?: string;
-      data?: string;
-    }> = [];
-    urlRegex.lastIndex = 0;
-    while ((match = urlRegex.exec(text)) !== null) {
-      const [fullMatch, url, nostrPrefix, nostrData, bareNofferPrefix, bareNofferData] = match;
-      if (url) {
-        urlMatches.push({
-          index: match.index,
-          content: fullMatch,
-          type: 'url',
-          url: url
-        });
-      } else if (nostrPrefix && nostrData) {
-        urlMatches.push({
-          index: match.index,
-          content: fullMatch,
-          type: 'nostr',
-          prefix: nostrPrefix,
-          data: nostrData
-        });
-      } else if (bareNofferPrefix && bareNofferData) {
-        // Bare `noffer1…` (no `nostr:` prefix) — treat the same as a
-        // nostr:noffer1 reference so the downstream renderer surfaces a
-        // Pay button.
-        urlMatches.push({
-          index: match.index,
-          content: fullMatch,
-          type: 'nostr',
-          prefix: bareNofferPrefix,
-          data: bareNofferData
-        });
-      }
-    }
+    // Links + nostr references, with or without the `nostr:` prefix.
+    // Lives in $lib/nostrRefScan so the regex is unit-testable.
+    const urlMatches: ScannedRef[] = scanNostrRefs(text);
 
     // Helper to check if index is inside a URL/nostr reference
     function isInUrl(index: number): boolean {
@@ -249,6 +305,8 @@
           type: 'url',
           content: match.content,
           url: match.url,
+          bare: match.bare,
+          ownLine: isOwnLineUrl(text, match.index, match.content.length),
           key: `url-${keyCounter++}`
         });
       } else if (match.type === 'nostr') {
@@ -259,6 +317,40 @@
           data: match.data,
           key: `nostr-${keyCounter++}`
         });
+      } else if (match.type === 'legacy-mention') {
+        // Legacy NIP-08 mention: `#[N]` points at tags[N] — the pre-NIP-27
+        // convention (Damus-era 2023 clients) older notes still use, e.g.
+        // badge posts listing people as #[1]…#[39]. A resolvable p tag
+        // re-enters the pipeline as an ordinary npub part (profile link);
+        // an e tag as a note part (embed). Anything else — out of range,
+        // malformed, t-tags — stays literal text.
+        const tag = tags?.[match.tagIndex ?? -1];
+        const value = tag?.[1];
+        if (tag?.[0] === 'p' && value) {
+          const npub = nip19.npubEncode(value);
+          parts.push({
+            type: 'nostr',
+            content: npub,
+            prefix: 'npub1',
+            data: npub.slice('npub1'.length),
+            key: `nostr-${keyCounter++}`
+          });
+        } else if (tag?.[0] === 'e' && value) {
+          const note = nip19.noteEncode(value);
+          parts.push({
+            type: 'nostr',
+            content: note,
+            prefix: 'note1',
+            data: note.slice('note1'.length),
+            key: `nostr-${keyCounter++}`
+          });
+        } else {
+          parts.push({
+            type: 'text',
+            content: match.content,
+            key: `text-${keyCounter++}`
+          });
+        }
       }
 
       lastIndex = match.index + match.content.length;
@@ -292,34 +384,120 @@
   }
 
   function handleNostrClick(nostrId: string) {
-    // Navigate to the nostr reference
-    goto(`/${nostrId}`);
+    // Navigate to the nostr reference. The parsed content keeps the
+    // `nostr:` URI scheme on the string; the route doesn't take it, and
+    // leaving it on lands the reader at /nostr:nevent1... instead.
+    goto(`/${nostrId.replace(/^nostr:/i, '')}`);
+  }
+
+  // Addressable events don't go through the [nip19] route: recipes and
+  // articles live on type-specific pages, and which one an naddr belongs
+  // to isn't knowable from the address alone. NoteEmbed decides after
+  // fetching the event; a compact chip has to do the same on click.
+  async function openAddressable(ref: string) {
+    const clean = ref.replace(/^nostr:/i, '');
+    let decoded: ReturnType<typeof nip19.decode>;
+    try {
+      decoded = nip19.decode(clean);
+    } catch {
+      return;
+    }
+    if (decoded.type !== 'naddr') return;
+    const { kind, pubkey, identifier } = decoded.data;
+    // NIP-71 video lives on the generic note page (it renders video kinds
+    // itself) — no fetch needed here, the kind says so.
+    if (VIDEO_KINDS.includes(kind)) {
+      goto(`/${clean}`);
+      return;
+    }
+    if (kind === GATED_RECIPE_KIND) {
+      goto(`/recipe/${clean}`);
+      return;
+    }
+    let isRecipe = false;
+    try {
+      const fetched = await Promise.race([
+        $ndk.fetchEvent({ kinds: [kind], authors: [pubkey], '#d': [identifier] }),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3000))
+      ]);
+      isRecipe =
+        !!fetched &&
+        fetched.tags.some(
+          (t) => t[0] === 't' && RECIPE_TAGS.includes((t[1] || '').toLowerCase())
+        );
+    } catch {
+      // Relay unreachable: the article route still resolves the naddr.
+    }
+    goto(isRecipe ? `/recipe/${clean}` : `/reads/${clean}`);
   }
 
   $: parsedContent = parseContent(content);
 
   // Check if content should be collapsed
   $: shouldCollapse = collapsible && content.length > maxLength;
-  // Truncate the preview at a word boundary so we never slice through a word.
-  // If a URL straddles the limit, extend to include the whole URL instead, so
-  // its file extension survives and isImageUrl() classifies it correctly.
-  function truncateAtUrlBoundary(text: string, limit: number): string {
-    const urlRegex = /https?:\/\/[^\s]+/g;
-    let m;
-    while ((m = urlRegex.exec(text)) !== null) {
-      if (m.index < limit && m.index + m[0].length > limit) {
-        return text.substring(0, m.index + m[0].length);
-      }
-    }
-    // Back up to the last whitespace before the limit so the cut lands between
-    // words, not mid-word.
-    const cut = text.substring(0, limit);
-    const boundary = Math.max(cut.lastIndexOf(' '), cut.lastIndexOf('\n'));
-    return (boundary > 0 ? cut.substring(0, boundary) : cut).trimEnd();
-  }
+  // Truncation lives in $lib/noteTruncate so it's unit-testable and shares
+  // the scanner as its source of truth for what counts as a linkable token.
   $: displayContent = shouldCollapse && !isExpanded ? truncateAtUrlBoundary(content, maxLength) : content;
-  $: finalParsedContent = splitLightningInvoices(parseContent(displayContent));
-  $: renderParts = groupMediaRuns(finalParsedContent);
+  $: finalParsedContent = splitLightningInvoices(parseContent(displayContent, event?.tags));
+  // Whitespace, including zero-width / BOM characters that String.trim() leaves
+  // behind but that still occupy a line box under white-space: pre-wrap.
+  const WHITESPACE_ONLY = /^[\s\u200B\u200C\u200D\u2060\uFEFF]*$/;
+  const isWhitespaceText = (p?: { type?: string; content?: string }) =>
+    p?.type === 'text' && WHITESPACE_ONLY.test(p.content ?? '');
+  const isBlockOrMedia = (p?: { type?: string; prefix?: string; url?: string }) =>
+    p?.type === 'media-gallery' || isBlockPart(p);
+  // Edge trims remove only *complete* blank lines (everything up to/from the
+  // newline nearest the content, zero-width chars included) so same-line
+  // indentation before the first character or after the last is preserved.
+  const LEADING_BLANK_LINES = /^[\s\u200B\u200C\u200D\u2060\uFEFF]*\n/;
+  const TRAILING_BLANK_LINES = /\n[\s\u200B\u200C\u200D\u2060\uFEFF]*$/;
+
+  // Strip whitespace-only text parts that only add dead vertical space: the
+  // ones at the very start/end of the note, and the blank lines authors leave
+  // around images/embeds (which bring their own margins). Under pre-wrap those
+  // render as full empty lines — e.g. the big gap between a trailing image and
+  // the action bar. Blank lines strictly between two text runs are kept so
+  // intentional paragraph breaks survive.
+  function normalizeParts<T extends { type: string; content?: string }>(parts: T[]): T[] {
+    const out = parts.filter((p, i) => {
+      if (!isWhitespaceText(p)) return true;
+      const atEdge = i === 0 || i === parts.length - 1;
+      const nearBlock = isBlockOrMedia(parts[i - 1]) || isBlockOrMedia(parts[i + 1]);
+      return !(atEdge || nearBlock);
+    });
+    if (out.length && out[0].type === 'text') {
+      out[0] = { ...out[0], content: (out[0].content ?? '').replace(LEADING_BLANK_LINES, '') };
+    }
+    if (out.length && out[out.length - 1].type === 'text') {
+      const last = out[out.length - 1];
+      out[out.length - 1] = { ...last, content: (last.content ?? '').replace(TRAILING_BLANK_LINES, '') };
+    }
+    return out;
+  }
+
+  $: renderParts = normalizeParts(groupMediaRuns(finalParsedContent));
+  $: firstMediaIndex = renderParts.findIndex((part: any) => part.type === 'media-gallery');
+  // Preview-eligible URLs typed mid-sentence: their cards render in a
+  // block at the end of the note (#989) so they never interrupt a
+  // sentence. Images, videos, YouTube and tweet embeds keep their inline
+  // treatment; bare domains are already inline links.
+  $: trailingPreviewUrls = [
+    ...new Set(
+      finalParsedContent
+        .filter(
+          (p: any) =>
+            p.type === 'url' &&
+            p.url &&
+            !p.bare &&
+            p.ownLine === false &&
+            !isImageUrl(p.url) &&
+            !isVideoUrl(p.url) &&
+            !isYouTube(p.url) &&
+            !isTwitterStatus(p.url)
+        )
+        .map((p: any) => p.url)
+    )
+  ];
 
   const LIGHTNING_REGEX = /(?:(?:lightning|nostr):)?((lnbc|lntb|lnbcrt)[a-z0-9]{50,})/gi;
 
@@ -360,23 +538,43 @@
   }
 </script>
 
-<div
-  class="whitespace-pre-wrap break-words note-content {className} w-full"
-  style="white-space: pre-wrap;"
->
+<!-- white-space: pre-wrap lives on the text spans, NOT this container. On the
+     container it would also render the template's own inter-block whitespace
+     (newlines/indentation between the {#each}/{#if} branches) as literal text,
+     leaving a ~1-line dead gap after the last block element (e.g. below a
+     trailing image) on every note. Per-span pre-wrap keeps the author's real
+     newlines while letting the container collapse template whitespace. -->
+<div class="break-words note-content {className} w-full">
+  <div class="note-content-body" class:collapsed={shouldCollapse && !isExpanded}>
   {#each renderParts as part, i}
-    {#if part.type === 'text'}<span>{part.content}</span>
+    {#if part.type === 'text'}<span class="whitespace-pre-wrap break-words">{part.content}</span>
     {:else if part.type === 'media-gallery'}
-      <!-- Consecutive media URLs render as a swipeable carousel:
-           peeking 4:5 tiles with a count badge. -->
+      <!-- Single photos fill the column; consecutive media URLs render
+           as a swipeable carousel with peeking 4:5 tiles. -->
       <div class="my-1">
-        <MediaCarousel
-          items={part.urls}
-          onItemClick={(url) => {
-            const index = allImageUrls.indexOf(url);
-            openImageModal(url, index >= 0 ? index : 0);
-          }}
-        />
+        {#if event && i === firstMediaIndex}
+          <CheffyMediaReview {event}>
+            <MediaCarousel
+              items={part.urls}
+              {altByUrl}
+              srcOf={srcOf}
+              onItemClick={(url) => {
+                const index = allImageUrls.indexOf(url);
+                openImageModal(url, index >= 0 ? index : 0);
+              }}
+            />
+          </CheffyMediaReview>
+        {:else}
+          <MediaCarousel
+            items={part.urls}
+            {altByUrl}
+            srcOf={srcOf}
+            onItemClick={(url) => {
+              const index = allImageUrls.indexOf(url);
+              openImageModal(url, index >= 0 ? index : 0);
+            }}
+          />
+        {/if}
       </div>
     {:else if part.type === 'hashtag'}
       <button
@@ -386,7 +584,20 @@
         {part.content}
       </button>
     {:else if part.type === 'url'}
-      {#if part.url && isImageUrl(part.url)}
+      {#if part.bare && part.url}
+        <!-- Scheme-less domain the author clearly meant as a link
+             ("see zap.cooking/pow"). Inline only — no preview card, media
+             or embed cascade — so a fuzzy false positive ("oven.to") costs
+             at most a stray underline, never a loaded card. -->
+        <a
+          href={part.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="text-primary hover:text-[var(--color-text-primary)] hover:underline break-all"
+        >
+          {part.content}
+        </a>
+      {:else if part.url && isImageUrl(part.url)}
         {@const imageUrl = part.url || ''}
         {@const imageIndex = allImageUrls.indexOf(imageUrl)}
         <div class="my-1">
@@ -395,24 +606,32 @@
             on:click={() => openImageModal(imageUrl, imageIndex >= 0 ? imageIndex : 0)}
           >
             <img
-              src={part.url}
-              alt=""
+              src={srcOf(part.url)}
+              alt={altByUrl.get(part.url) || ''}
               class="max-w-full rounded-lg max-h-96 object-contain hover:opacity-95 transition-opacity"
               loading="lazy"
               on:error={handleImageError}
             />
           </button>
         </div>
+      {:else if part.url && isYouTube(part.url)}
+        {@const yt = parseYouTube(part.url)}
+        {#if yt}
+          <YouTubeEmbed videoId={yt.id} start={yt.start} />
+        {/if}
       {:else if part.url && isVideoUrl(part.url)}
         <VideoPreview url={part.url} />
-      {:else if showLinkPreviews && part.url}
+      {:else if part.url && isTwitterStatus(part.url)}
+        <TwitterEmbed tweetUrl={part.url} />
+      {:else if showLinkPreviews && part.url && part.ownLine}
+        <!-- Bare-line URL: the card stays in place. -->
         <LinkPreview url={part.url} />
       {:else}
         <a
           href={part.url}
           target="_blank"
           rel="noopener noreferrer"
-          class="text-orange-500 hover:text-orange-600 hover:underline break-all"
+          class="text-primary hover:text-[var(--color-text-primary)] hover:underline break-all"
         >
           {part.content}
         </a>
@@ -421,17 +640,36 @@
       {#if part.prefix === 'nprofile1' || part.prefix === 'npub1'}
         <ProfileLink
           nostrString={part.content}
-          colorClass="text-orange-500 hover:text-orange-600"
-          fallbackToRaw={false}
+          colorClass="text-primary hover:text-[var(--color-text-primary)]"
         />
       {:else if part.prefix === 'nevent1' || part.prefix === 'note1'}
         {#if showNostrEmbeds}
           <NoteEmbed nostrString={part.content} depth={embedDepth} />
+        {:else}
+          <div class="my-1">
+            <button
+              class="quoted-chip"
+              on:click|stopPropagation|preventDefault={() => handleNostrClick(part.content)}
+            >
+              <QuotesIcon size={12} weight="fill" />
+              Quoted note
+            </button>
+          </div>
         {/if}
       {:else if part.prefix === 'naddr1'}
         <!-- Addressable event (recipe, article, etc.) - render as embedded content -->
         {#if showNostrEmbeds}
           <NoteEmbed nostrString={part.content} depth={embedDepth} />
+        {:else}
+          <div class="my-1">
+            <button
+              class="quoted-chip"
+              on:click|stopPropagation|preventDefault={() => openAddressable(part.content)}
+            >
+              <QuotesIcon size={12} weight="fill" />
+              Quoted post
+            </button>
+          </div>
         {/if}
       {:else if part.prefix === 'noffer1'}
         <!-- CLINK static offer — render an inline "⚡ Pay" pill that opens
@@ -439,16 +677,27 @@
         <NofferButton noffer={part.content} />
       {:else}
         <button
-          class="text-orange-500 hover:text-orange-600 hover:underline cursor-pointer"
+          class="text-primary hover:text-[var(--color-text-primary)] hover:underline cursor-pointer"
           on:click={() => handleNostrClick(part.content)}
         >
           {part.content}
         </button>
       {/if}
     {:else if part.type === 'lightning'}
-      <LightningInvoiceCard invoice={part.invoice} />
+      <LightningInvoiceCard invoice={part.invoice} {event} />
     {/if}
   {/each}
+
+  {#if trailingPreviewUrls.length}
+    <!-- Preview cards for URLs typed mid-sentence: collected here so they
+         never split a sentence (see isOwnLineUrl / #989). -->
+    {#each trailingPreviewUrls as previewUrl (previewUrl)}
+      <div class="mt-2">
+        <LinkPreview url={previewUrl} />
+      </div>
+    {/each}
+  {/if}
+  </div>
 
   {#if shouldCollapse}
     <div class="mt-3 flex justify-center">
@@ -474,13 +723,25 @@
 <!-- Image Modal -->
 {#if imageModalOpen}
   <MediaLightbox
-    images={allImageUrls}
+    images={allImageUrls.map((url) => ({ url: srcOf(url), alt: altByUrl.get(url) || '' }))}
+    blurhashByUrl={blurhashByUrl}
     bind:index={selectedImageIndex}
     onClose={closeImageModal}
   />
 {/if}
 
 <style>
+  /* Collapsed previews fade the last ~2 lines out under the "View more"
+     toggle instead of ending on a hard half-line: the fade tells the
+     reader text continues, and (with the line-complete cut) never hides
+     the start of a sentence, only its tail. */
+  .note-content-body.collapsed {
+    max-height: 30rem;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, black calc(100% - 5.5rem), transparent);
+    mask-image: linear-gradient(to bottom, black calc(100% - 5.5rem), transparent);
+  }
+
   /* First block element gets more top margin */
   .note-content :global(> div:first-of-type),
   .note-content :global(> a:first-of-type) {
@@ -496,21 +757,45 @@
 
   /* Hashtag pill - light mode (default) */
   .hashtag-pill {
-    background-color: rgb(255 247 237); /* bg-orange-50 */
-    color: rgb(234 88 12); /* text-orange-600 */
+    background-color: var(--color-hashtag-bg);
+    color: var(--color-hashtag-text);
   }
   .hashtag-pill:hover {
-    background-color: rgb(249 115 22); /* bg-orange-500 */
-    color: white;
+    background-color: var(--color-hashtag-hover-bg);
+    color: var(--color-hashtag-hover-text);
   }
 
   /* Hashtag pill - dark mode */
   :global(html.dark) .hashtag-pill {
-    background-color: rgb(55 48 45); /* dark brownish-gray */
-    color: rgb(251 146 60); /* text-orange-400 */
+    background-color: var(--color-hashtag-bg);
+    color: var(--color-hashtag-text);
   }
   :global(html.dark) .hashtag-pill:hover {
-    background-color: rgb(234 88 12); /* bg-orange-600 */
-    color: white;
+    background-color: var(--color-hashtag-hover-bg);
+    color: var(--color-hashtag-hover-text);
+  }
+
+  /* Stand-in for a quote where the full embed is suppressed — thread
+     ancestors and reply rows keep their rows compact by passing
+     showNostrEmbeds={false}, and the reference used to render as nothing
+     at all, so the quote silently vanished from the note. */
+  .quoted-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.125rem 0.5rem;
+    border: 1px solid var(--color-input-border);
+    border-radius: 9999px;
+    color: var(--color-caption);
+    font-size: 0.75rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      color 120ms ease,
+      border-color 120ms ease;
+  }
+  .quoted-chip:hover {
+    color: var(--color-text-primary);
+    border-color: var(--color-text-caption);
   }
 </style>

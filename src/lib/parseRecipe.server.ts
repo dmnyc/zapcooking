@@ -4,7 +4,8 @@
  *   - POST /api/extract-recipe/public  (anon, url only)
  *
  * Extracts a normalized recipe from an image (base64), a URL, or raw
- * pasted text by round-tripping through OpenAI (gpt-4o-mini). Callers
+ * pasted text by round-tripping through the `recipe-extract` AI feature
+ * (default model gpt-4o-mini; see $lib/server/ai/config.ts). Callers
  * supply the input via a discriminated `ParseInput` and receive a
  * discriminated `ParseResult`.
  *
@@ -15,6 +16,28 @@
  * checks, length limits) is a secondary defense — this function is the
  * last line before an outbound fetch.
  */
+
+import { EXTRACT_ERROR_FALLBACK, type ExtractErrorCode } from '$lib/extractErrors';
+import { parsePublicUrl } from '$lib/urlGuard.server';
+import { generateJson, type AiClient, type AiMessage } from '$lib/server/ai';
+
+/**
+ * Typed failure thrown inside the URL-fetch path. `code` drives the
+ * client-facing response. Only `code` and `upstreamStatus` are ever
+ * logged. `message` is a fixed developer description and never contains
+ * the submitted URL or its hostname (a site a member imports from is
+ * their data, not ours to log).
+ */
+export class ExtractError extends Error {
+  constructor(
+    public readonly code: ExtractErrorCode,
+    description: string,
+    public readonly upstreamStatus?: number
+  ) {
+    super(description);
+    this.name = 'ExtractError';
+  }
+}
 
 const EXTRACTION_PROMPT = `You are a recipe extraction assistant. Extract recipe information from the provided content and return it in a structured JSON format.
 
@@ -67,82 +90,15 @@ export type ParseInput =
 
 export type ParseResult =
   | { ok: true; recipe: NormalizedRecipe }
-  | { ok: false; status: number; error: string };
+  | { ok: false; status: number; error: string; code: ExtractErrorCode };
 
 export const MAX_FETCH_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_PROMPT_CONTENT_CHARS = 15000;
 export const MAX_TEXT_INPUT_CHARS = 10000;
+export const MAX_URL_CHARS = 2048;
 
-// ─── SSRF guard ──────────────────────────────────────────────────────
-//
-// Cloudflare Workers don't expose DNS resolution, so we can't guard
-// against DNS-rebinding attacks. Within that limit we do what we can:
-// only http(s), and if the URL hostname is an IP literal, reject known
-// private/loopback/link-local ranges plus the AWS instance-metadata IP
-// the user called out (169.254.169.254).
-
-function parsePublicUrl(raw: string): { ok: true; url: URL } | { ok: false; reason: string } {
-  let url: URL;
-  try {
-    url = new URL(raw);
-  } catch {
-    return { ok: false, reason: 'Invalid URL' };
-  }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    return { ok: false, reason: 'Only http(s) URLs are supported' };
-  }
-  const host = url.hostname.toLowerCase();
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
-    return { ok: false, reason: 'Internal hostnames are not allowed' };
-  }
-  if (isPrivateIpLiteral(host)) {
-    return { ok: false, reason: 'Private/loopback addresses are not allowed' };
-  }
-  return { ok: true, url };
-}
-
-function isPrivateIpLiteral(host: string): boolean {
-  // Strip IPv6 brackets if present (URL.hostname yields them unbracketed
-  // on WHATWG, but be defensive).
-  const h = (host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host).toLowerCase();
-
-  // IPv6 loopback / unspecified / link-local / unique-local.
-  if (h === '::1' || h === '::' || h === '0:0:0:0:0:0:0:1' || h === '0:0:0:0:0:0:0:0') return true;
-  if (h.startsWith('fe80:') || h.startsWith('fe80::')) return true;
-  if (/^f[cd][0-9a-f]{2}:/.test(h)) return true;
-
-  // IPv4-mapped and IPv4-compatible IPv6: ::ffff:127.0.0.1, ::ffff:0:127.0.0.1,
-  // ::127.0.0.1, 0:0:0:0:0:ffff:... etc. If we can find a trailing
-  // dotted-quad in what's otherwise an IPv6 literal, test the IPv4
-  // portion against the private-range check. This catches most
-  // embedded-IPv4 bypass attempts without trying to parse the full
-  // IPv6 grammar (which is hostile at best on Workers).
-  if (h.includes(':') && /\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) {
-    const dottedMatch = h.match(/(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/);
-    if (dottedMatch && isPrivateIpv4(dottedMatch[1])) return true;
-    // Any IPv6 literal with an embedded IPv4 portion is unusual and
-    // only really used for tunneling/compat — reject even if the v4
-    // portion is public, since the v6 prefix (::ffff:, ::) is a
-    // known bypass vector. Be conservative.
-    return true;
-  }
-
-  // Plain IPv4-literal check.
-  return isPrivateIpv4(h);
-}
-
-function isPrivateIpv4(h: string): boolean {
-  const v4 = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (!v4) return false;
-  const [a, b] = [Number(v4[1]), Number(v4[2])];
-  if (a === 10) return true;
-  if (a === 127) return true;
-  if (a === 169 && b === 254) return true; // link-local, incl. 169.254.169.254
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 192 && b === 168) return true;
-  if (a === 0) return true; // 0.0.0.0/8
-  return false;
-}
+// SSRF guard lives in urlGuard.server.ts — shared with link-preview and
+// image-dimension probing so all three enforce the same rules.
 
 function extractImageUrls(html: string, baseUrl: string): string[] {
   const imageUrls: string[] = [];
@@ -194,9 +150,41 @@ function extractImageUrls(html: string, baseUrl: string): string[] {
 
 const MAX_REDIRECTS = 5;
 
+/**
+ * Classify a parsePublicUrl rejection of the URL the caller typed in.
+ * Redirect-hop rejections are classified separately (the caller's URL
+ * was fine; the site sent us somewhere we won't go).
+ */
+function guardReasonToCode(reason: string): ExtractErrorCode {
+  return reason === 'Invalid URL' ? 'INVALID_URL' : 'UNSUPPORTED_URL';
+}
+
+/** Map a non-OK upstream HTTP status to a client-facing code. */
+function upstreamStatusToCode(status: number): ExtractErrorCode {
+  // 429 is deliberately "unavailable", not "blocked": it's transient,
+  // and the blocked copy tells users to give up on the site entirely.
+  if (status === 401 || status === 403 || status === 406 || status === 451) {
+    return 'SOURCE_BLOCKED';
+  }
+  if (status === 404 || status === 410) return 'SOURCE_NOT_FOUND';
+  return 'SOURCE_UNAVAILABLE';
+}
+
 async function fetchUrlContent(
   rawUrl: string
 ): Promise<{ text: string; imageUrls: string[]; finalUrl: string }> {
+  // Hop-0 pre-check: a guard rejection of the URL the user typed is
+  // their mistake (INVALID_URL / UNSUPPORTED_URL), while the identical
+  // rejection of a redirect target is the site's (SOURCE_UNAVAILABLE).
+  // This call exists ONLY to classify — it must be the same
+  // parsePublicUrl the loop runs, and the in-loop guard still executes
+  // at hop 0. Any normalization difference between "pre-checked" and
+  // "fetched" URLs would otherwise become an SSRF bypass.
+  const initial = parsePublicUrl(rawUrl);
+  if (!initial.ok) {
+    throw new ExtractError(guardReasonToCode(initial.reason), initial.reason);
+  }
+
   // Manual redirect loop — `redirect: 'follow'` would let a public URL
   // bounce into a private IP / metadata host without re-validation.
   // Each hop runs back through parsePublicUrl so the SSRF guard
@@ -205,7 +193,11 @@ async function fetchUrlContent(
   let currentUrl = rawUrl;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const parsed = parsePublicUrl(currentUrl);
-    if (!parsed.ok) throw new Error(parsed.reason);
+    if (!parsed.ok) {
+      throw hop === 0
+        ? new ExtractError(guardReasonToCode(parsed.reason), parsed.reason)
+        : new ExtractError('SOURCE_UNAVAILABLE', `redirect target rejected: ${parsed.reason}`);
+    }
 
     const fetchTarget = parsed.url.toString();
     // Browser-shaped User-Agent. The prior `ZapCooking/1.0 bot` UA was
@@ -216,39 +208,62 @@ async function fetchUrlContent(
     // generic browser UA reflects the actual traffic shape. Sites
     // with TLS fingerprinting or JS challenges will still block; this
     // only fixes naive UA-based bot detection.
-    const response = await fetch(fetchTarget, {
-      headers: {
-        'User-Agent':
-          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Accept':
-          'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9'
-      },
-      redirect: 'manual'
-    });
+    let response: Response;
+    try {
+      response = await fetch(fetchTarget, {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+          'Accept':
+            'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8',
+          'Accept-Language': 'en-US,en;q=0.9'
+        },
+        redirect: 'manual'
+      });
+    } catch {
+      // DNS failure, connection refused, TLS error — the site, not the
+      // caller. Nothing about the URL is logged.
+      throw new ExtractError('SOURCE_UNAVAILABLE', 'network failure reaching source');
+    }
 
     // 3xx with a Location header → revalidate and loop. Workers
     // `redirect: 'manual'` yields the redirect response with status
     // in the 300s and the Location header intact.
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
-      if (!location) throw new Error(`Redirect without Location header (${response.status})`);
+      if (!location) {
+        throw new ExtractError(
+          'SOURCE_UNAVAILABLE',
+          'redirect without Location',
+          response.status
+        );
+      }
       // Resolve relative Location against the current URL before
       // re-running the guard; otherwise `/admin` would be rejected
       // as a scheme-less URL when it's legitimately same-origin.
       try {
         currentUrl = new URL(location, fetchTarget).toString();
       } catch {
-        throw new Error('Invalid redirect Location');
+        throw new ExtractError(
+          'SOURCE_UNAVAILABLE',
+          'invalid redirect Location',
+          response.status
+        );
       }
       continue;
     }
 
-    if (!response.ok) throw new Error(`Failed to fetch URL: ${response.status}`);
+    if (!response.ok) {
+      throw new ExtractError(
+        upstreamStatusToCode(response.status),
+        'upstream error status',
+        response.status
+      );
+    }
 
     return await readResponseBody(response, fetchTarget);
   }
-  throw new Error('Too many redirects');
+  throw new ExtractError('TOO_MANY_REDIRECTS', `exceeded ${MAX_REDIRECTS} redirects`);
 }
 
 async function readResponseBody(
@@ -261,7 +276,7 @@ async function readResponseBody(
   if (contentLength) {
     const declared = Number(contentLength);
     if (Number.isFinite(declared) && declared > MAX_FETCH_BYTES) {
-      throw new Error('URL response exceeds 5 MB cap');
+      throw new ExtractError('SOURCE_TOO_LARGE', 'declared Content-Length exceeds 5 MB cap');
     }
   }
 
@@ -291,7 +306,7 @@ async function readResponseBody(
           } catch {
             // Cancel can throw if the stream is already closed — no-op.
           }
-          throw new Error('URL response exceeds 5 MB cap');
+          throw new ExtractError('SOURCE_TOO_LARGE', 'streamed body exceeds 5 MB cap');
         }
         chunks.push(value);
       }
@@ -348,96 +363,87 @@ function normalizeRecipe(raw: Record<string, unknown>): NormalizedRecipe {
   };
 }
 
-type ChatMessage =
-  | { role: 'system' | 'user' | 'assistant'; content: string }
-  | {
-      role: 'user';
-      content: Array<
-        | { type: 'text'; text: string }
-        | { type: 'image_url'; image_url: { url: string } }
-      >;
-    };
-
-async function callOpenAI(
-  openAiKey: string,
-  messages: ChatMessage[]
-): Promise<{ ok: true; content: string } | { ok: false; status: number; error: string }> {
-  const openaiResponse = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${openAiKey}`
-    },
-    body: JSON.stringify({
-      model: 'gpt-4o-mini',
-      messages,
-      max_tokens: 4096,
-      temperature: 0.3
-    })
-  });
-
-  if (!openaiResponse.ok) {
-    const errorData = await openaiResponse.json().catch(() => ({}));
-    console.error('[parseRecipe] OpenAI API error:', errorData);
-    return { ok: false, status: 500, error: 'Failed to extract recipe. Please try again.' };
-  }
-
-  const data = await openaiResponse.json();
-  const content = data.choices?.[0]?.message?.content;
-  if (!content) {
-    return { ok: false, status: 500, error: 'No response from AI. Please try again.' };
-  }
-  return { ok: true, content };
-}
 
 /**
  * Run the full extraction pipeline for a single input. Returns a
  * discriminated result; the HTTP handler maps `status` to the response
  * code directly.
  */
-export async function parseRecipe(openAiKey: string, input: ParseInput): Promise<ParseResult> {
-  const messages: ChatMessage[] = [{ role: 'system', content: EXTRACTION_PROMPT }];
+export async function parseRecipe(ai: AiClient, input: ParseInput): Promise<ParseResult> {
+  const messages: AiMessage[] = [{ role: 'system', content: EXTRACTION_PROMPT }];
 
   if (input.type === 'image') {
     if (!input.imageData) {
-      return { ok: false, status: 400, error: 'Image data is required for image extraction' };
+      return {
+        ok: false,
+        status: 400,
+        error: 'Image data is required for image extraction',
+        code: 'INVALID_REQUEST'
+      };
     }
     messages.push({
       role: 'user',
       content: [
         { type: 'text', text: 'Extract the recipe information from this image:' },
         {
-          type: 'image_url',
-          image_url: {
-            url: input.imageData.startsWith('data:')
-              ? input.imageData
-              : `data:image/jpeg;base64,${input.imageData}`
-          }
+          type: 'image',
+          url: input.imageData.startsWith('data:')
+            ? input.imageData
+            : `data:image/jpeg;base64,${input.imageData}`
         }
       ]
     });
   } else if (input.type === 'text') {
     const text = (input.textData || '').trim();
     if (text.length === 0) {
-      return { ok: false, status: 400, error: 'Recipe text is required' };
+      return { ok: false, status: 400, error: 'Recipe text is required', code: 'INVALID_REQUEST' };
     }
     if (text.length > MAX_TEXT_INPUT_CHARS) {
-      return { ok: false, status: 400, error: 'Recipe text is too long (max 10,000 characters)' };
+      return {
+        ok: false,
+        status: 400,
+        error: 'Recipe text is too long (max 10,000 characters)',
+        code: 'TEXT_TOO_LONG'
+      };
     }
     messages.push({ role: 'user', content: `Extract the recipe information from this text:\n\n${text}` });
   } else {
     if (!input.url) {
-      return { ok: false, status: 400, error: 'URL is required for URL extraction' };
+      return {
+        ok: false,
+        status: 400,
+        error: 'URL is required for URL extraction',
+        code: 'INVALID_REQUEST'
+      };
+    }
+    // Same cap /public enforces pre-rate-limit; checked here too so the
+    // authed endpoint can't feed an over-long URL into fetchUrlContent
+    // and have it misclassified as a source failure.
+    if (input.url.length > MAX_URL_CHARS) {
+      return {
+        ok: false,
+        status: 400,
+        error: EXTRACT_ERROR_FALLBACK.INVALID_URL,
+        code: 'INVALID_URL'
+      };
     }
     let urlContent: { text: string; imageUrls: string[]; finalUrl: string };
     try {
       urlContent = await fetchUrlContent(input.url);
     } catch (err) {
-      return {
-        ok: false,
-        status: 400,
-        error: `Failed to fetch URL content: ${err instanceof Error ? err.message : 'Unknown error'}`
-      };
+      // The client gets the mapped code + neutral copy. The log gets the
+      // normalized code and the upstream HTTP status when there is one:
+      // never the URL, its hostname, or an exception message.
+      // Status is pinned to 400 — Android/iOS branch on the numeric
+      // status and only body-parse in their 400 branch; re-taxonomy is
+      // a separate mobile-coordinated change.
+      const code = err instanceof ExtractError ? err.code : 'SOURCE_UNAVAILABLE';
+      const upstreamStatus = err instanceof ExtractError ? err.upstreamStatus : undefined;
+      console.warn('[parseRecipe] URL fetch failed', {
+        code,
+        ...(upstreamStatus === undefined ? {} : { upstreamStatus })
+      });
+      return { ok: false, status: 400, error: EXTRACT_ERROR_FALLBACK[code], code };
     }
     const imageUrlsInfo =
       urlContent.imageUrls.length > 0 ? `\n\nFound image URLs:\n${urlContent.imageUrls.join('\n')}` : '';
@@ -447,19 +453,33 @@ export async function parseRecipe(openAiKey: string, input: ParseInput): Promise
     });
   }
 
-  const openaiResult = await callOpenAI(openAiKey, messages);
-  if (!openaiResult.ok) return openaiResult;
+  // One call, fences stripped, JSON parsed. Every failure — not
+  // configured, timeout, provider error, empty or unparseable output —
+  // is the same AI_UNAVAILABLE the endpoints always returned. The
+  // client logs status + category only; nothing here logs content.
+  const result = await generateJson(
+    ai,
+    { feature: 'recipe-extract', messages, maxOutputTokens: 4096, temperature: 0.3 },
+    { stripFences: true }
+  );
+  const aiUnavailable = {
+    ok: false as const,
+    status: 500,
+    error: EXTRACT_ERROR_FALLBACK.AI_UNAVAILABLE,
+    code: 'AI_UNAVAILABLE' as const
+  };
+  if (!result.ok) {
+    console.error('[parseRecipe] AI request failed', { category: result.error.category });
+    return aiUnavailable;
+  }
 
   let recipe: NormalizedRecipe;
   try {
-    const cleanContent = openaiResult.content
-      .replace(/```json\n?/g, '')
-      .replace(/```\n?/g, '')
-      .trim();
-    recipe = normalizeRecipe(JSON.parse(cleanContent));
+    recipe = normalizeRecipe(result.value as Record<string, unknown>);
   } catch {
-    console.error('[parseRecipe] Failed to parse AI response:', openaiResult.content);
-    return { ok: false, status: 500, error: 'Failed to parse recipe data. Please try again.' };
+    // `null` or a non-object parsed fine but is not a recipe.
+    console.error('[parseRecipe] AI response was not a recipe object');
+    return aiUnavailable;
   }
 
   return { ok: true, recipe };

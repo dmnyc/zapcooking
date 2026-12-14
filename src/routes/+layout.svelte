@@ -1,68 +1,161 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, setContext } from 'svelte';
   import '../app.css';
   import Header from '../components/Header.svelte';
   import { browser } from '$app/environment';
+  import { derived, writable } from 'svelte/store';
   import { page, updated } from '$app/stores';
   import { goto, beforeNavigate } from '$app/navigation';
   import { userPublickey, ndk } from '$lib/nostr';
+  import { lastFeedUrl } from '$lib/feedOrigin';
+  import { isLandingRoute } from '$lib/landing/route';
+  import { LANDING_AUTH_CONTEXT, type LandingAuthSnapshot } from '$lib/landing/authContext';
   import BottomNav from '../components/BottomNav.svelte';
   import DesktopSideNav from '../components/DesktopSideNav.svelte';
   import NotificationSubscriber from '../components/NotificationSubscriber.svelte';
   import Footer from '../components/Footer.svelte';
   import CreateMenuButton from '../components/CreateMenuButton.svelte';
+  import ScrollToTopButton from '../components/ScrollToTopButton.svelte';
   import PostModal from '../components/PostModal.svelte';
-  import LongformEditorModal from '../components/reads/LongformEditorModal.svelte';
+  import DraftDock from '../components/comments/DraftDock.svelte';
   import WalletModal from '../components/wallet/WalletModal.svelte';
   import ToastContainer from '../components/ToastContainer.svelte';
+  import StreamDock from '../components/streams/StreamDock.svelte';
   import PendingIndicator from '../components/PendingIndicator.svelte';
+  import MiningIndicator from '../components/MiningIndicator.svelte';
   import LoginOverlay from '../components/LoginOverlay.svelte';
+  import ProfilePreviewModal from '../components/ProfilePreviewModal.svelte';
+  import { openProfilePreview } from '$lib/stores/profilePreview';
+  import AccountNudgeController from '../components/AccountNudgeController.svelte';
+  import VaultUnlockOutcomeDialog from '../components/VaultUnlockOutcomeDialog.svelte';
+  import CookPlusDiscoveryModal from '../components/CookPlusDiscoveryModal.svelte';
+  import CookPlusPromoBar from '../components/CookPlusPromoBar.svelte';
+  import AppBanner from '../components/AppBanner.svelte';
   import { loginOverlayOpen } from '$lib/stores/loginOverlay';
+  import { syncSignedIn } from '$lib/auth/requireAuth';
+  import { bottomDockOccupied } from '$lib/stores/bottomDock';
+
   import { createAuthManager, type AuthState } from '$lib/authManager';
+  import { detectSupport, getVaultRecord, isVaultUnconfirmed } from '$lib/passkeyVault';
+  import {
+    lockedVaultPubkey,
+    shouldOfferContinue,
+    isStrandedLockedVault,
+    shouldSignInPastUnconfirmedVault
+  } from '$lib/auth/lockedVault';
   import { stopMessageSubscription, clearMessages } from '$lib/stores/messages';
   import { clearDecryptCache } from '$lib/encryptionService';
   import { clearUnwrapCache } from '$lib/nip17';
   import { stopGroupSubscription, clearGroups } from '$lib/stores/groups';
-  import { preconnectPantry } from '$lib/nip29';
+  import { installNsecPasteGuard } from '$lib/nsecPasteGuard';
   import type { LayoutData } from './$types';
   import ErrorBoundary from '../components/ErrorBoundary.svelte';
   import OfflineIndicator from '../components/OfflineIndicator.svelte';
-  import { theme } from '$lib/themeStore';
+  import { theme, exploreStyle } from '$lib/themeStore';
   import {
     initializeWalletManager,
-    walletConnected,
     clearAllWallets,
-    openWallet
+    activeWallet,
+    rememberActiveWallet,
+    autoRestoreWalletAtLogin,
+    evaluateWalletSetupState,
+    walletSetupCheckPending
   } from '$lib/wallet';
-  import { disconnectWallet as disconnectSparkWallet, clearAllSparkWallets } from '$lib/spark';
+  import {
+    disconnectWallet as disconnectSparkWallet,
+    clearAllSparkWallets,
+    sweepLegacyMnemonic
+  } from '$lib/spark';
   import { loadOneTapZapSettings } from '$lib/autoZapSettings';
-  import { weblnConnected } from '$lib/wallet/webln';
-  import { bitcoinConnectEnabled, bitcoinConnectWalletInfo } from '$lib/wallet/bitcoinConnect';
+  import {
+    startSectionTarget,
+    loadStartSectionSettings,
+    rememberStartSectionAtSignIn
+  } from '$lib/startSectionSettings';
   import { postComposerOpen } from '$lib/postComposerStore';
+  import { longformEditorOpen, closeEditor } from '../components/reads/articleDraftStore';
+  import LongformEditorLoadError from '../components/reads/LongformEditorLoadError.svelte';
+  import LazyLoadErrorDialog from '../components/LazyLoadErrorDialog.svelte';
+  import { createLazyLoader, bindLazyLoaderToOpenState } from '$lib/lazyComponentLoader';
+  import { trackLoadingPendingOp } from '$lib/lazyLoadFeedback';
+  import { isCheffyRoute, cheffyMessengerWanted } from '$lib/cheffyRoutes';
   import CookingToolsWidget from '../components/CookingToolsWidget.svelte';
   import UserSidePanel from '../components/UserSidePanel.svelte';
   import MobileNavDrawer from '../components/MobileNavDrawer.svelte';
   import MobileSearchOverlay from '../components/MobileSearchOverlay.svelte';
-  import CheffyLauncher from '../components/CheffyLauncher.svelte';
-  import CheffyMessenger from '../components/CheffyMessenger.svelte';
+  import { cheffyOpen, closeCheffy } from '$lib/stores/cheffyChat';
   // Import sync service to initialize offline sync functionality
   import '$lib/syncService';
   // Import platform detection to initialize early
   import { detectPlatform } from '$lib/platform';
   // Startup coordination — defer non-critical services until feed renders
   import { feedInitialLoadDone } from '$lib/startupState';
-  // Prewarm outbox relay list cache early (on login, regardless of page)
-  import { prewarmOutboxCache } from '$lib/followOutbox';
   // Refresh engagement counts when the tab returns from background
   import { tabVisibleAfterHide } from '$lib/tabVisibility';
-  import { refreshActiveEngagement } from '$lib/engagementCache';
+  import { refreshActiveEngagement, clearAllEngagementCaches } from '$lib/engagementCache';
+  import { scrollActiveSurfaceToTop } from '$lib/activeScrollSurface';
+  import { loadThemeUnlocks } from '$lib/stores/themeUnlocks';
+
+  // ── Lazy-loaded overlays ──────────────────────────────────────────
+  // Heavy overlay components load on first open instead of shipping in
+  // the layout chunk every page pays for. Each has its own loader (see
+  // $lib/lazyComponentLoader): one import attempt in flight, no automatic
+  // retries, and a failed import surfaces an error dialog with Retry/Close
+  // instead of latching shut. A failed chunk import also dispatches
+  // vite:preloadError, which the recovery handler below turns into at most
+  // one reload per session; the dialogs are what users see once that
+  // reload has been used (or didn't help). Once loaded, a component stays
+  // mounted for the session (each renders nothing while closed) so later
+  // opens are instant and close transitions keep working.
+
+  // Longform editor: the TipTap/ProseMirror stack. The selected draft lives
+  // in articleDraftStore, so a retry only re-imports the chunk and never
+  // creates a new draft.
+  const longformEditorLoader = createLazyLoader(
+    () => import('../components/reads/LongformEditorModal.svelte'),
+    { enabled: browser, label: 'longform-editor' }
+  );
+
+  // Cheffy messenger: markdown-it. Wanted only while all three hold —
+  // browser (loader is inert during SSR), route eligibility (the same
+  // isCheffyRoute predicate as showCheffy) and $cheffyOpen. Opening Cheffy
+  // on an excluded route (/login, /onboarding, /cheffy, …) therefore never
+  // fetches the chunk, and navigating to one while loading releases the
+  // request so a late-resolving import shows no UI there. Conversation,
+  // composer draft and preview/membership state live in stores, so they
+  // survive a failed import.
+  const cheffyMessengerLoader = createLazyLoader(
+    () => import('../components/CheffyMessenger.svelte'),
+    { enabled: browser, label: 'cheffy-messenger' }
+  );
+  const cheffyMessengerRequested = cheffyMessengerWanted(
+    derived(page, ($page) => $page.url.pathname),
+    cheffyOpen
+  );
+
+  onMount(() => {
+    const cleanups = [
+      bindLazyLoaderToOpenState(longformEditorLoader, longformEditorOpen),
+      trackLoadingPendingOp(longformEditorLoader, longformEditorOpen, 'Loading editor…'),
+      bindLazyLoaderToOpenState(cheffyMessengerLoader, cheffyMessengerRequested),
+      trackLoadingPendingOp(cheffyMessengerLoader, cheffyMessengerRequested, 'Loading Cheffy…')
+    ];
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
+  });
 
   // Version-skew guard: when a new deploy is detected (kit.version
   // pollInterval in svelte.config.js), turn the next client-side navigation
   // into a full-page load. Cloudflare Pages removes the previous deploy's
   // immutable assets, so stale clients otherwise 404 on chunk imports when
   // navigating (broken tabs until a hard refresh).
-  beforeNavigate(({ willUnload, to, cancel }) => {
+  beforeNavigate(({ willUnload, to, cancel, from }) => {
+    // Remember the feed URL (tab included) when leaving /feed so
+    // "back to feed" affordances return to the tab the user was on.
+    if (from?.url?.pathname === '/feed') {
+      lastFeedUrl.set(from.url.pathname + from.url.search);
+    }
     if ($updated && !willUnload && to?.url) {
       // Cancel the client-side navigation first so SvelteKit doesn't start
       // resolving (stale) route chunks before the full-page load takes over.
@@ -91,6 +184,29 @@
   }
 
   onMount(() => {
+    // Avatar clicks open the compact profile preview instead of
+    // navigating away. Capture phase so this runs before per-site
+    // handlers (some avatar links carry their own goto()); stopping
+    // propagation replaces both the default link navigation and those
+    // handlers for this click. Modified clicks (cmd/ctrl/shift/middle)
+    // keep native behavior — new-tab to the full profile.
+    const onAvatarClick = (event: MouseEvent) => {
+      if (event.defaultPrevented) return;
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+        return;
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest) return;
+      if (!target.closest('.avatar-wrapper')) return;
+      const link = target.closest('a[href^="/user/"]');
+      if (!link) return;
+      const match = link.getAttribute('href')?.match(/^\/user\/(npub1[a-z0-9]+)/);
+      if (!match) return;
+      event.preventDefault();
+      event.stopPropagation();
+      openProfilePreview(match[1]);
+    };
+    document.addEventListener('click', onAvatarClick, true);
+
     const readRecord = (): RecoveryReloadRecord => {
       try {
         const parsed = JSON.parse(sessionStorage.getItem(RECOVERY_RELOAD_KEY) ?? '');
@@ -146,7 +262,10 @@
     };
     window.addEventListener('vite:preloadError', onPreloadError);
 
-    return () => window.removeEventListener('vite:preloadError', onPreloadError);
+    return () => {
+      window.removeEventListener('vite:preloadError', onPreloadError);
+      document.removeEventListener('click', onAvatarClick, true);
+    };
   });
 
   // Accept props from SvelteKit to prevent warnings
@@ -157,11 +276,25 @@
   // Site-wide meta tag defaults
   const siteUrl = 'https://zap.cooking';
   const title = 'Zap Cooking';
-  const ogTitle = 'Zap Cooking - Food. Friends. Freedom.';
+  const ogTitle = 'Zap Cooking - Food is Open Source';
   const description =
     'A place where food culture can live openly and grow naturally. Share recipes, support creators directly, no algorithms or ads.';
   const ogImage = `${siteUrl}/social-share.png`;
   $: canonical = `${siteUrl}${$page.url.pathname === '/' ? '' : $page.url.pathname}`;
+
+  // Cheffy’s Table owns its compact HUD; shared authentication stays mounted.
+  $: kitchenMode = $page.url.pathname.replace(/\/$/, '') === '/cheffys-table';
+
+  // The footer (its top rule included) must match the page's content bounds —
+  // never wider than the widest section, never stopping short of it. Most
+  // pages live on the standard 42rem column; pages that run wider declare it
+  // here and the footer follows (recipes' card grid is deliberately
+  // full-width; explore's magazine caps at 1280px).
+  const FOOTER_BOUNDS: Record<string, string> = {
+    '/recipes': '100%',
+    '/explore': 'min(1280px, 100%)'
+  };
+  $: footerMaxWidth = FOOTER_BOUNDS[$page.url.pathname] ?? '42rem';
 
   // Skip layout OG tags on pages that set their own (recipe pages, note pages,
   // pack pages). When a page provides custom OG tags AND the layout also
@@ -172,21 +305,24 @@
   $: pathSegment = $page.url.pathname.split('/')[1] || '';
   // The persistent Cheffy messenger is hidden on the full Cheffy page
   // (redundant), the chrome-less messaging surfaces, and auth flows.
-  $: showCheffy =
-    !$page.url.pathname.startsWith('/messages') &&
-    !$page.url.pathname.startsWith('/groups') &&
-    !$page.url.pathname.startsWith('/cheffy') &&
-    !$page.url.pathname.startsWith('/zappy') &&
-    !$page.url.pathname.startsWith('/login') &&
-    !$page.url.pathname.startsWith('/onboarding');
+  $: showCheffy = isCheffyRoute($page.url.pathname);
+  // The public magazine supplies its own metadata while sharing the same
+  // hydrated navigation, account controls and wallet as the rest of the app.
+  $: landing = isLandingRoute($page.route.id);
   $: hasCustomOgTags =
+    landing ||
     $page.url.pathname.startsWith('/recipe/') ||
     $page.url.pathname.startsWith('/r/') ||
     $page.url.pathname.startsWith('/pack/') ||
     pathSegment.startsWith('note1') ||
-    pathSegment.startsWith('nevent1');
+    pathSegment.startsWith('nevent1') ||
+    /^[0-9a-f]{64}$/.test(pathSegment);
 
   let authManager: any = null;
+  // Instance-scoped snapshots let landing invitations distinguish session
+  // restoration from logout without sharing visitor state during SSR.
+  const landingAuthState = writable<LandingAuthSnapshot>(null);
+  setContext(LANDING_AUTH_CONTEXT, { subscribe: landingAuthState.subscribe });
   let authState: AuthState = {
     isAuthenticated: false,
     user: null,
@@ -196,145 +332,64 @@
     error: null
   };
   let unsubscribe: (() => void) | null = null;
+  // Whether the PREVIOUS auth callback saw a logged-in member. The auth
+  // manager emits intermediate unauthenticated states during session
+  // restore (authenticateWithNIP07's isLoading ping, NIP-46 reconnect) —
+  // treating those as logout wiped the persisted wallets on every page
+  // refresh, which forced the Nostr-backup auto-restore (a full wallet
+  // rescan + "restored" toast) to run again every load.
+  let wasAuthenticated = false;
   let feedInitialLoadTimeout: ReturnType<typeof setTimeout> | null = null;
-  let walletWelcomeSeen = false;
-  let walletWelcomeForce = false;
   let oneTapZapLoadedForPubkey = '';
-  const WALLET_WELCOME_KEY = 'zapcooking_wallet_welcome_seen';
-  const WALLET_WELCOME_FORCE_KEY = 'zapcooking_wallet_welcome_force';
-  $: hasWallet =
-    $walletConnected ||
-    $weblnConnected ||
-    ($bitcoinConnectEnabled && $bitcoinConnectWalletInfo.connected);
+  let startSectionLoadedForPubkey = '';
 
-  // Open the wallet modal directly when the user is logged in but has
-  // no wallet — the picker view inside the modal already serves as the
-  // welcome screen, so we don't need a separate intro modal.
-  function promptWalletSetup() {
-    walletWelcomeSeen = true;
-    if (browser) localStorage.setItem(WALLET_WELCOME_KEY, '1');
-    openWallet('setup');
-  }
-
-  // Handle deep links from Capacitor (for NIP-46 pairing)
-  async function handleDeepLink(url: string) {
-    console.log('[DeepLink] Received:', url);
-
-    if (!authManager) {
-      console.warn('[DeepLink] Auth manager not initialized');
-      return;
-    }
-
-    // Check if we have a pending NIP-46 pairing
-    if (authManager.hasPendingNip46Pairing()) {
-      console.log('[DeepLink] Has pending NIP-46 pairing, restarting listener...');
-      await authManager.restartNip46ListenerIfPending();
-      goto('/login');
-      return;
-    }
-
-    // Handle bunker:// URLs for direct NIP-46 auth
-    // Note: nostrconnect:// is NOT handled here - it's for signers to scan, not direct input
-    if (url.startsWith('bunker://')) {
-      try {
-        await authManager.authenticateWithNIP46(url);
-        goto('/explore');
-      } catch (e) {
-        console.error('[DeepLink] NIP-46 auth failed:', e);
-        goto('/login');
-      }
-    }
-  }
-
-  // Setup Capacitor deep link listeners
-  async function setupCapacitorListeners() {
+  // Tap the header's empty padding area → smooth-scroll back to top. Only
+  // fires on |self (the wrapper), so real header interactions (search, logo,
+  // buttons) are unaffected. Mirrors the iOS/Twitter "tap status bar" habit.
+  function scrollToTop() {
     if (!browser) return;
+    scrollActiveSurfaceToTop(document.getElementById('app-scroll'));
+  }
 
-    console.log('[Capacitor] Setting up listeners...');
-
-    try {
-      // Import Capacitor core to check if we're in a native environment
-      const { Capacitor } = await import('@capacitor/core');
-
-      if (!Capacitor.isNativePlatform()) {
-        console.log('[Capacitor] Not a native platform, skipping listener setup');
-        return;
-      }
-
-      console.log('[Capacitor] Native platform detected:', Capacitor.getPlatform());
-
-      const { App } = await import('@capacitor/app');
-
-      // Listen for deep links when app is open
-      await App.addListener('appUrlOpen', (event) => {
-        console.log('[Capacitor] appUrlOpen:', event.url);
-        handleDeepLink(event.url);
+  function skipToContent(event: MouseEvent) {
+    const content = document.getElementById('app-content');
+    if (!content) return;
+    event.preventDefault();
+    // Outline the main area only when the skip link was used from the
+    // keyboard (a keyboard-activated click has detail 0). Other focus on it
+    // (a tap on plain content, which iPhone Safari routes to this focusable
+    // area, or focus moved by script for screen readers) draws nothing.
+    if (event.detail === 0) {
+      content.setAttribute('data-skip-focus', '');
+      content.addEventListener('blur', () => content.removeAttribute('data-skip-focus'), {
+        once: true
       });
-      console.log('[Capacitor] appUrlOpen listener registered');
-
-      // Listen for app state changes (resume)
-      await App.addListener('appStateChange', async (state) => {
-        console.log('[Capacitor] appStateChange:', state.isActive ? 'active' : 'inactive');
-
-        if (state.isActive) {
-          console.log('[Capacitor] App became active, checking for pending NIP-46 pairing...');
-          if (authManager?.hasPendingNip46Pairing()) {
-            console.log('[Capacitor] Found pending NIP-46 pairing, restarting listener');
-            try {
-              await authManager.restartNip46ListenerIfPending();
-            } catch (e) {
-              console.error('[Capacitor] Error restarting NIP-46 listener:', e);
-            }
-          } else {
-            console.log('[Capacitor] No pending NIP-46 pairing found');
-          }
-        }
-      });
-      console.log('[Capacitor] appStateChange listener registered');
-
-      // Also listen for resume event as backup
-      await App.addListener('resume', async () => {
-        console.log('[Capacitor] resume event received');
-        if (authManager?.hasPendingNip46Pairing()) {
-          console.log('[Capacitor] Resume with pending NIP-46 pairing, restarting listener');
-          try {
-            await authManager.restartNip46ListenerIfPending();
-          } catch (e) {
-            console.error('[Capacitor] Error restarting NIP-46 listener on resume:', e);
-          }
-        }
-      });
-      console.log('[Capacitor] resume listener registered');
-
-      // Check for launch URL (app opened via deep link)
-      const launchUrl = await App.getLaunchUrl();
-      if (launchUrl?.url) {
-        console.log('[Capacitor] Launch URL:', launchUrl.url);
-        handleDeepLink(launchUrl.url);
-      }
-
-      console.log('[Capacitor] All listeners initialized successfully');
-    } catch (e) {
-      // Capacitor not available (web environment) or error during setup
-      console.log('[Capacitor] Setup error or not available:', e);
     }
+    content.focus({ preventScroll: true });
+    const scroller = document.getElementById('app-scroll');
+    if (scroller) scroller.scrollTop = 0;
   }
 
   onMount(async () => {
     try {
+      // Block accidental nsec pastes everywhere except the login/key-import
+      // field (the one place a secret key belongs). Idempotent.
+      installNsecPasteGuard();
       // Detect platform first (iOS, Android, or web)
       detectPlatform();
 
       // Initialize theme first to prevent FOUC
       theme.initialize();
+      exploreStyle.initialize();
 
-      // Request notification permissions on app launch (first time only)
-      // This is for general app notifications (zaps, replies, etc.)
-      // Timer notifications have their own permission flow
-      if (browser) {
+      // Public landing visits must not prompt for notification permission.
+      // Other app routes keep their existing launch flow; timer notifications
+      // still request permission from their own user-triggered controls.
+      if (browser && !isLandingRoute($page.route.id)) {
         try {
           const { requestPermissionsOnAppLaunch } = await import('$lib/native/notifications');
-          await requestPermissionsOnAppLaunch();
+          // A route change can finish while the module is downloading.
+          if (!isLandingRoute($page.route.id)) await requestPermissionsOnAppLaunch();
         } catch (error) {
           console.error('[Layout] Error requesting notification permissions:', error);
         }
@@ -343,31 +398,113 @@
       // Initialize auth manager
       authManager = createAuthManager($ndk);
       authState = authManager.getState();
+      landingAuthState.set({ state: authState, initial: true });
+      syncSignedIn(authState);
+
+      // A new account's profile that no relay has accepted yet: show it
+      // locally from the start (the profile cache is in memory only).
+      if (browser && localStorage.getItem('zapcooking_pending_kind0')) {
+        void import('$lib/pendingKind0').then((m) => m.seedPendingKind0Locally());
+      }
+
+      // Locked passkey vault (record present, no plaintext key, no bunker):
+      // nothing opens by itself. The header shows "Continue as {name}" and
+      // one tap unlocks. Guarded on the other restore inputs so an in-flight
+      // plaintext/NIP-46 restore doesn't flash the chip.
+      if (browser && !authState.isAuthenticated && authManager.getVaultStatus?.() === 'locked') {
+        const lockedInput = {
+          isAuthenticated: false,
+          vaultStatus: 'locked' as const,
+          hasPlaintextKey: !!localStorage.getItem('nostrcooking_privateKey'),
+          vaultUnconfirmed: isVaultUnconfirmed(),
+          isNip46: localStorage.getItem('nostrcooking_authMethod') === 'nip46'
+        };
+        detectSupport().then((support) => {
+          const input = { ...lockedInput, isAuthenticated: authState.isAuthenticated, support };
+          if (shouldOfferContinue(input)) {
+            lockedVaultPubkey.set(getVaultRecord()?.pubkey ?? null);
+          } else if (shouldSignInPastUnconfirmedVault(input)) {
+            // Unconfirmed setup in a browser that can't unlock it: the
+            // plaintext key is still here, so just sign in.
+            void authManager.signInPastUnconfirmedVault();
+          } else if (isStrandedLockedVault(input)) {
+            // Nothing here can unlock it: drop the cached pubkey so the
+            // header offers Sign in / Join free, not an account menu with
+            // no signer behind it.
+            userPublickey.set('');
+          }
+          // Otherwise signed in meanwhile (another tab, a fast restore).
+        });
+      }
 
       // Subscribe to auth state changes
       unsubscribe = authManager.subscribe((state: AuthState) => {
         authState = state;
+        landingAuthState.set({ state, initial: false });
+        syncSignedIn(state);
+        if (state.isAuthenticated) lockedVaultPubkey.set(null);
 
         // Sync with legacy userPublickey store for compatibility
-        if (state.isAuthenticated && state.publicKey) {
+        const isAuthenticatedNow = Boolean(state.isAuthenticated && state.publicKey);
+        if (isAuthenticatedNow) {
           userPublickey.set(state.publicKey);
+          // Synchronously answer "does this account obviously have a
+          // wallet?" so the sidebar card never flashes "Set up a Wallet"
+          // while the deferred restore check / envelope decryption are
+          // still ahead. autoRestoreWalletAtLogin holds the flag through
+          // an actual restore and clears it on every outcome.
+          evaluateWalletSetupState(state.publicKey);
+          // A new account's first profile that no relay accepted yet keeps
+          // retrying in the background across reloads ($lib/pendingKind0).
+          if (localStorage.getItem('zapcooking_pending_kind0')) {
+            void import('$lib/pendingKind0').then((m) => m.startPendingKind0Retry(state.publicKey));
+          }
+          // Upgrade a legacy V1 Spark mnemonic (key = sha256(pubkey), so
+          // readable by anyone with localStorage access) without waiting
+          // for the user to open the wallet. Deferred so it never competes
+          // with first paint; no-ops when there's nothing to migrate.
+          setTimeout(() => void sweepLegacyMnemonic(state.publicKey), 2500);
           // Message subscriptions are lazy — initialized when user navigates to /messages.
           // This avoids flooding browser signers with NIP-44 decrypt requests on login.
-          // Pre-connect pantry relay shortly after login so groups load instantly
-          // when user navigates to /groups (auth signing is only ~35ms, no contention risk)
-          setTimeout(() => preconnectPantry($ndk), 1000);
-          // Prewarm outbox relay list cache so feed loads faster regardless of which page user lands on
-          setTimeout(() => prewarmOutboxCache($ndk, state.publicKey).catch(() => {}), 2000);
+          // The pantry relay (Groups) connects when /groups needs it (nip29
+          // ensurePantryConnected): a pre-connect here opened a socket, sent
+          // REQs the relay refused, and asked NIP-07 signers for an AUTH on
+          // every login. The Following feed's relay lists load when that tab
+          // opens (followOutbox → relayListCache): a login-time prewarm of
+          // every follow's list made NDK's outbox tracker fetch each follow's
+          // kind-3 contact list too — 30 MB on one /feed load.
+          // Logout wipes wallet data by design; put the last-used wallet
+          // back from the user's Nostr backups. Deferred so first paint
+          // and the feed win the relay/signer bandwidth — the restore can
+          // prompt NIP-07 users for one decrypt.
+          setTimeout(() => void autoRestoreWalletAtLogin(state.publicKey), 2500);
         } else {
+          // A settled unauthenticated state must never keep a pubkey around
+          // (locked vault, failed NIP-07 restore): clear it before the
+          // transition guard below.
           userPublickey.set('');
+          // Logout cleanup only on a genuine authenticated → logged-out
+          // transition. Intermediate unauthenticated states (the isLoading
+          // ping while a NIP-07/NIP-46 session restores on refresh) must
+          // NOT run it: wiping the persisted wallets there forced the
+          // Nostr-backup auto-restore — a full wallet rescan and a
+          // "restored" toast — on every single page load.
+          if (!wasAuthenticated) {
+            return;
+          }
           stopMessageSubscription();
           clearMessages();
           clearDecryptCache();
           clearUnwrapCache();
           stopGroupSubscription();
           clearGroups();
+          // Release every note's engagement subscriptions/dedupe sets and
+          // wipe the engagement localStorage cache — the next user must
+          // not inherit any of it.
+          clearAllEngagementCaches();
           disconnectSparkWallet().catch(() => {});
           clearAllWallets();
+          walletSetupCheckPending.set(false);
           clearAllSparkWallets();
         }
 
@@ -377,38 +514,38 @@
             // Defer non-critical settings load to avoid competing with feed for relay bandwidth
             setTimeout(() => loadOneTapZapSettings(), 3000);
           }
+          if (startSectionLoadedForPubkey !== state.publicKey) {
+            startSectionLoadedForPubkey = state.publicKey;
+            // The cookie is written now, not after the defer: it is what
+            // tells `/` this browser belongs to a member (visitors land on
+            // /explore), and a reload inside the 3s window must not lose it.
+            rememberStartSectionAtSignIn();
+            // Same defer: the start-section choice syncs from the account's
+            // NIP-78 record without competing with the feed for relays.
+            setTimeout(() => loadStartSectionSettings(), 3000);
+          }
         } else {
           oneTapZapLoadedForPubkey = '';
+          startSectionLoadedForPubkey = '';
         }
 
-        if (browser) {
-          walletWelcomeForce = localStorage.getItem(WALLET_WELCOME_FORCE_KEY) === '1';
-        }
-
-        const isOnboardingFlow =
-          $page.url.pathname.startsWith('/login') || $page.url.pathname.startsWith('/onboarding');
-        if (
-          browser &&
-          state.isAuthenticated &&
-          state.publicKey &&
-          !hasWallet &&
-          !isOnboardingFlow
-        ) {
-          if (walletWelcomeForce || !walletWelcomeSeen) {
-            promptWalletSetup();
-            if (walletWelcomeForce) {
-              walletWelcomeForce = false;
-              localStorage.removeItem(WALLET_WELCOME_FORCE_KEY);
-            }
-          }
-        }
+        // The early return above leaves this untouched: intermediate
+        // restore pings are pre-auth, so the next real state still compares
+        // against the last settled one.
+        wasAuthenticated = isAuthenticatedNow;
       });
 
       // Initialize wallet manager to restore saved wallets
       initializeWalletManager();
 
-      // Setup Capacitor deep link listeners
-      setupCapacitorListeners();
+      // Remember the active wallet whenever it changes so the next login
+      // can auto-restore it from the Nostr backups (logout wipes the
+      // wallet data itself; the record holds no secrets).
+      if (browser) {
+        activeWallet.subscribe((wallet) => {
+          if (wallet) rememberActiveWallet(wallet);
+        });
+      }
 
       // Safety timeout: if user never visits the feed (e.g. lands on /recipe/*),
       // ensure notifications and other deferred services still start after 10s
@@ -426,13 +563,6 @@
     }
     if (feedInitialLoadTimeout !== null) {
       clearTimeout(feedInitialLoadTimeout);
-    }
-  });
-
-  onMount(() => {
-    if (browser) {
-      walletWelcomeSeen = localStorage.getItem(WALLET_WELCOME_KEY) === '1';
-      walletWelcomeForce = localStorage.getItem(WALLET_WELCOME_FORCE_KEY) === '1';
     }
   });
 
@@ -458,29 +588,18 @@
   onMount(() => {
     if (browser) {
       try {
-        indexedDB.deleteDatabase('zapcooking-garden-cache');
+        // Once per browser: the delete of a nonexistent database is a no-op,
+        // but each attempt still opens IndexedDB during app boot.
+        const DONE = 'zc:garden-cache-dropped';
+        if (!localStorage.getItem(DONE)) {
+          indexedDB.deleteDatabase('zapcooking-garden-cache');
+          localStorage.setItem(DONE, '1');
+        }
       } catch {
         // ignore — implicitly retried on the next app load
       }
     }
   });
-
-  // Open the wallet modal automatically once after leaving login/
-  // onboarding when the user has no wallet (e.g. after suggested
-  // follows completes).
-  $: {
-    const onboardingFlow =
-      $page.url.pathname.startsWith('/login') || $page.url.pathname.startsWith('/onboarding');
-    if (browser && !onboardingFlow && authState.isAuthenticated && !hasWallet) {
-      const forceFlag = localStorage.getItem(WALLET_WELCOME_FORCE_KEY) === '1';
-      if (forceFlag || !walletWelcomeSeen) {
-        promptWalletSetup();
-        if (forceFlag) {
-          localStorage.removeItem(WALLET_WELCOME_FORCE_KEY);
-        }
-      }
-    }
-  }
 
   // When the tab returns from background (hidden ≥1s), refresh the
   // most-recently-touched engagement counts. batchFetchEngagement has its
@@ -497,6 +616,14 @@
         console.warn('[tab-visible] engagement refresh failed:', err)
       );
     }
+  }
+
+  // Paid themes follow the signed-in account: load its unlocks on sign-in and
+  // drop them on sign-out, which also re-renders a locked theme as Zap Original.
+  let unlocksFor: string | null = null;
+  $: if (browser && ($userPublickey || null) !== unlocksFor) {
+    unlocksFor = $userPublickey || null;
+    loadThemeUnlocks(unlocksFor);
   }
 </script>
 
@@ -520,79 +647,164 @@
 </svelte:head>
 
 <ErrorBoundary fallback="Something went wrong with the page layout. Please refresh the page.">
+  <a class="skip-to-content" href="#app-content" on:click={skipToContent}>Skip to content</a>
   <div
     class="h-screen scroll-smooth overflow-hidden transition-colors duration-200 safe-area-container"
   >
-    <OfflineIndicator />
+    {#if !kitchenMode}<OfflineIndicator />{/if}
     <div class="flex flex-col h-full overflow-hidden">
       {#if $feedInitialLoadDone}
         <NotificationSubscriber />
       {/if}
       <!-- Fixed sidebar -->
-      <DesktopSideNav />
-      <!-- Header with blur. Fixed to the viewport (not sticky inside the
-           scroll container) so it stays put while the page content scrolls
-           and rubber-band-bounces behind it. -->
-      <div class="header-blur fixed top-0 left-0 right-0 lg:left-[calc(14rem_+_5px)] xl:left-[calc(20rem_+_5px)] z-30 py-3 px-4">
-        <Header />
-        <!-- Decorative connector (desktop): a vertical line just left of
-             the search box that curves into the header's bottom divider. -->
-        <span class="header-pipe" aria-hidden="true"></span>
-      </div>
+      {#if !kitchenMode}
+        <DesktopSideNav />
+        <!-- Header. Fixed to the viewport (not sticky inside the scroll
+           container) so it stays put while the page content scrolls and
+           rubber-band-bounces behind it. -->
+        <!-- ≥xl the strip is gone: search and the account controls nest
+             in the sidebar (DesktopSideNav), and --header-h collapses to
+             zero in app.css so no space is reserved. -->
+        <div
+          class="header-blur fixed top-0 left-0 right-0 lg:left-[calc(14rem_+_5px)] xl:left-[calc(20rem_+_5px)] z-30 py-3 px-4 xl:hidden"
+          on:click|self={scrollToTop}
+        >
+          <Header />
+        </div>
+      {/if}
       <!-- Full-page scroll container: clip horizontal overflow to prevent Safari horizontal scroll/gap.
            Top padding clears the fixed header via the CSS-deterministic
            --header-h (defined in app.css); the same var lets sticky
            sub-headers sit directly below it. -->
       <div
         id="app-scroll"
-        class="flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden lg:ml-[calc(14rem_+_5px)] xl:ml-[calc(20rem_+_5px)]"
-        style="background-color: var(--color-bg-primary); padding-top: var(--header-h);"
+        class:kitchen-scroll={kitchenMode}
+        class="mood-canvas flex-1 min-h-0 min-w-0 overflow-y-auto overflow-x-hidden {kitchenMode
+          ? ''
+          : 'lg:ml-[calc(14rem_+_5px)] xl:ml-[calc(20rem_+_5px)]'}"
+        style="background-color: var(--color-bg-primary); padding-top: {kitchenMode
+          ? '0px'
+          : 'var(--header-h)'};"
       >
         <div
-          class="px-4 lg:pl-[26px] min-w-0 max-w-full flex flex-col min-h-full {$page.url.pathname.startsWith('/messages') ||
+          class="mood-sheet {kitchenMode
+            ? ''
+            : 'px-4 pt-3 lg:pl-[26px]'} min-w-0 max-w-full flex flex-col min-h-full {kitchenMode ||
+          $page.url.pathname.startsWith('/messages') ||
           $page.url.pathname.startsWith('/groups')
             ? ''
             : 'pb-16 lg:pb-8'}"
+          style="--footer-max: {footerMaxWidth};"
         >
           <!-- Grow the page content so the footer is pushed to the bottom on
                short pages instead of floating mid-viewport. -->
-          <div class="flex-1 min-w-0 max-w-full">
+          <div id="app-content" tabindex="-1" class="flex-1 min-w-0 max-w-full">
             <slot />
           </div>
-          {#if !$page.url.pathname.startsWith('/messages') && !$page.url.pathname.startsWith('/groups')}
+          {#if !kitchenMode && !$page.url.pathname.startsWith('/messages') && !$page.url.pathname.startsWith('/groups')}
             <Footer />
           {/if}
         </div>
       </div>
-      {#if !$page.url.pathname.startsWith('/messages') && !$page.url.pathname.startsWith('/groups') && !$postComposerOpen}
+      <!-- Floating controls yield to a page-owned bottom bar (see
+           $lib/stores/bottomDock) so nothing overlaps it. -->
+      {#if !kitchenMode && !$page.url.pathname.startsWith('/messages') && !$page.url.pathname.startsWith('/groups') && !$postComposerOpen && !$bottomDockOccupied}
         <CreateMenuButton variant="floating" />
       {/if}
-      <BottomNav />
-      <CookingToolsWidget />
-      {#if showCheffy}
-        <!-- Hide the floating Cheffy launcher while the composer is open so
-             it doesn't float over the inset composer panel. -->
-        {#if !$postComposerOpen}
-          <CheffyLauncher />
-        {/if}
-        <CheffyMessenger />
+      {#if !kitchenMode && !$page.url.pathname.startsWith('/messages') && !$page.url.pathname.startsWith('/groups') && !$bottomDockOccupied}
+        <ScrollToTopButton />
+      {/if}
+      {#if !kitchenMode}<BottomNav />
+        <CookingToolsWidget />{/if}
+      {#if showCheffy && $cheffyMessengerLoader.component}
+        <!-- The floating launcher was retired (A2); Cheffy opens from the
+             header Intelligence menu's "Ask Cheffy" item. The messenger
+             stays gated here and on /explore's own entry points. -->
+        <svelte:component this={$cheffyMessengerLoader.component} />
+      {:else if $cheffyMessengerRequested && $cheffyMessengerLoader.status === 'failed'}
+        <LazyLoadErrorDialog
+          title="Couldn't load Cheffy"
+          message="The Cheffy messenger didn't download. Check your connection and try again. Your conversation so far is kept. If this keeps happening, reload the page."
+          error={$cheffyMessengerLoader.error}
+          onRetry={cheffyMessengerLoader.retry}
+          onClose={closeCheffy}
+        />
       {/if}
       <MobileNavDrawer />
       <UserSidePanel />
       <MobileSearchOverlay />
+      <ProfilePreviewModal />
       <PostModal bind:open={$postComposerOpen} />
-      <LongformEditorModal />
+      <DraftDock />
+      {#if $longformEditorLoader.component}
+        <svelte:component this={$longformEditorLoader.component} />
+      {:else if $longformEditorOpen && $longformEditorLoader.status === 'failed'}
+        <LongformEditorLoadError
+          error={$longformEditorLoader.error}
+          onRetry={longformEditorLoader.retry}
+          onClose={closeEditor}
+        />
+      {/if}
       <WalletModal />
       {#if $loginOverlayOpen}
         <LoginOverlay />
       {/if}
+      {#if authManager}
+        <!-- The passkey/backup nudge shows only in Settings and Notifications
+             (never floating); the dialog follows a failed one-prompt unlock. -->
+        <AccountNudgeController />
+        <VaultUnlockOutcomeDialog />
+      {/if}
+      {#if !kitchenMode}
+        <CookPlusDiscoveryModal membershipEnabled={data.membershipEnabled === 'true'} />
+        <CookPlusPromoBar membershipEnabled={data.membershipEnabled === 'true'} />
+        <AppBanner enabled={data.appBannerEnabled === 'true'} />
+      {/if}
       <ToastContainer />
       <PendingIndicator />
+      <MiningIndicator />
+      <StreamDock />
     </div>
   </div>
 </ErrorBoundary>
 
 <style>
+  .skip-to-content {
+    position: fixed;
+    top: 1rem;
+    left: 1rem;
+    z-index: 10000;
+    padding: 0.75rem 1rem;
+    background: var(--color-bg-primary);
+    color: var(--color-text-primary);
+    border: 2px solid var(--color-primary);
+    border-radius: 0.5rem;
+    transform: translateY(calc(-100% - 2rem));
+  }
+  .skip-to-content:focus {
+    transform: translateY(0);
+  }
+  #app-content {
+    scroll-margin-top: calc(var(--header-h) + 0.75rem);
+  }
+  /* The main area is focusable (tabindex -1) only as the skip link's
+     target. iPhone Safari also focuses it on a tap on plain content and
+     then draws :focus-visible, which showed as an orange ring around the
+     page (Go live host page, stream pages). Outline it only after a
+     keyboard skip. */
+  #app-content:focus {
+    outline: none;
+  }
+  :global(#app-content[data-skip-focus]:focus) {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 4px;
+  }
+  .kitchen-scroll {
+    scrollbar-width: none;
+  }
+  .kitchen-scroll::-webkit-scrollbar {
+    display: none;
+  }
   /* Safe area support for Android/iOS edge-to-edge displays */
   .safe-area-container {
     padding-left: env(safe-area-inset-left, 0px);
@@ -606,15 +818,51 @@
     }
   }
 
-  /* Header with frosted glass effect. The bottom divider is drawn by
-     ::after (not border-bottom) so it can be cleanly swapped for the pipe
-     connector at xl without leaving a leftover full-width line behind. */
+  /* The fixed header shows the page canvas: the solid background plus the mood's
+     texture (none for flat moods), pinned to the viewport so it lines up exactly
+     with the canvas behind the sidebar and content. It covers content scrolling
+     beneath it, and a hairline marks its bottom edge. Every theme uses this one
+     treatment; there is no frosted glass, pipe connector or sidebar separator.
+     The texture sits on its own layer and fades out before the bottom edge, so
+     motifs never get sliced in half where the header meets the solid content
+     sheet; its left edge meets the sidebar canvas, which stays continuous. */
   .header-blur {
-    /* Fallback for browsers that don't support color-mix */
     background-color: var(--color-bg-primary);
-    background-color: color-mix(in srgb, var(--color-bg-primary) 70%, transparent);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+  }
+  .header-blur::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background-image: var(--mood-texture);
+    background-size: var(--mood-texture-size);
+    background-position: var(--mood-texture-position);
+    background-attachment: fixed;
+    -webkit-mask-image: linear-gradient(to bottom, #000 35%, transparent 92%);
+    mask-image: linear-gradient(to bottom, #000 35%, transparent 92%);
+    pointer-events: none;
+  }
+  /* Below desktop the header is packed edge to edge with controls and there is no
+     sidebar canvas to continue, so it stays flat rather than showing motifs
+     half-hidden behind the logo and buttons. */
+  @media (max-width: 1023.98px) {
+    .header-blur::before {
+      display: none;
+    }
+  }
+  /* On desktop, also clear the texture from behind the account controls at the
+     right so no motif peeks out half-hidden under a button or icon. */
+  @media (min-width: 1024px) {
+    .header-blur::before {
+      -webkit-mask-image:
+        linear-gradient(to bottom, #000 35%, transparent 92%),
+        linear-gradient(to left, transparent 300px, #000 380px);
+      -webkit-mask-composite: source-in;
+      mask-image:
+        linear-gradient(to bottom, #000 35%, transparent 92%),
+        linear-gradient(to left, transparent 300px, #000 380px);
+      mask-composite: intersect;
+    }
   }
   .header-blur::after {
     content: '';
@@ -626,15 +874,8 @@
     background: color-mix(in srgb, var(--color-input-border) 60%, transparent);
     pointer-events: none;
   }
-
-  /* Dark-mode header gets a subtle navy lean; the divider uses a faint
-     white line. */
-  :global(.dark) .header-blur {
-    background-color: rgba(14, 21, 41, 0.78);
-    background-image: linear-gradient(to bottom, rgba(33, 39, 73, 0.45), rgba(14, 21, 41, 0.65));
-  }
   :global(.dark) .header-blur::after {
-    background: rgba(255, 255, 255, 0.06);
+    background: color-mix(in srgb, var(--color-input-border) 30%, transparent);
   }
 
   /* Safe-area-aware top padding, applied at ALL widths so the painted header
@@ -646,54 +887,5 @@
      devices with a real notch inset. */
   .header-blur {
     padding-top: max(env(safe-area-inset-top, 0px), 0.75rem);
-  }
-
-  /* Left edge gradient for smooth transition from sidebar (desktop only) */
-  @media (min-width: 1024px) {
-    .header-blur::before {
-      content: '';
-      position: absolute;
-      left: 0;
-      top: 0;
-      bottom: 0;
-      width: 10%;
-      background: linear-gradient(to right, var(--color-bg-primary) 0%, transparent 100%);
-      pointer-events: none;
-    }
-  }
-
-  /* Decorative pipe connector — only on xl, where the logo lives in the
-     sidebar and the search box sits at the content's left edge. ONE element
-     draws the vertical line (from the very top of the header), the rounded
-     elbow, and the full-width horizontal divider, so all three share the
-     same color/weight and meet by construction. The header's own
-     border-bottom (and dark-mode glow) are removed at xl so there's no
-     second, misaligned line. */
-  .header-pipe {
-    display: none;
-  }
-  @media (min-width: 1024px) {
-    /* Swap the full-width divider for the pipe: one element draws the
-       vertical line (from the top), the rounded elbow, and the horizontal
-       divider running right from the elbow — nothing to the left of it. */
-    .header-blur::after {
-      display: none;
-    }
-    .header-pipe {
-      display: block;
-      position: absolute;
-      top: 0;
-      bottom: 0;
-      left: 16px;
-      right: 0;
-      border-left: 1px solid color-mix(in srgb, var(--color-input-border) 60%, transparent);
-      border-bottom: 1px solid color-mix(in srgb, var(--color-input-border) 60%, transparent);
-      border-bottom-left-radius: 16px;
-      pointer-events: none;
-    }
-    :global(.dark) .header-pipe {
-      border-left-color: rgba(255, 255, 255, 0.06);
-      border-bottom-color: rgba(255, 255, 255, 0.06);
-    }
   }
 </style>

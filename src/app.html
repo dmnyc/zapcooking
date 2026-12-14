@@ -6,15 +6,25 @@
     <!-- Apply dark mode before first paint to prevent flash -->
     <script>
       (function () {
+        var theme = 'system';
         try {
-          var theme = localStorage.getItem('nostrcooking_theme') || 'system';
+          var saved = localStorage.getItem('nostrcooking_theme');
+          if (saved === 'light' || saved === 'dark') theme = saved;
+        } catch (e) {
+          // Keep following the system when browser storage is unavailable.
+        }
+        document.documentElement.setAttribute('data-color-mode', theme);
+        try {
           var dark = theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
           if (dark) document.documentElement.classList.add('dark');
         } catch (e) {
-          // localStorage or matchMedia unavailable (Safari private mode, hardened browsers, etc.)
+          // Light is the fallback when the system preference is unavailable.
         }
       })();
     </script>
+
+    <!-- Shared preferences also run before paint on routes with ssr=false. -->
+    <script src="%sveltekit.assets%/appearance.js"></script>
 
     <!-- Logo visibility rule inlined so it applies before the Tailwind bundle loads (prevents light-logo flash in dark mode) -->
     <style>
@@ -22,19 +32,20 @@
       html:not(.dark) .logo-dark { display: none !important; }
     </style>
 
-    <!-- Override fetch BEFORE anything else loads to intercept __data.json requests in static builds -->
+    <!-- Override fetch BEFORE anything else loads to intercept __data.json
+         requests in packaged Capacitor/static builds. Do NOT treat bare
+         localhost as static — Vite/Wrangler local servers need real data. -->
     <script>
       (function () {
-        // Check if this is a static/Capacitor build (localhost or capacitor protocol)
-        var isStaticBuild =
-          window.location.hostname === 'localhost' ||
-          window.location.hostname === '127.0.0.1' ||
-          window.location.protocol === 'file:' ||
-          window.location.protocol === 'capacitor:';
+        var protocol = window.location.protocol;
+        var isPackagedStatic =
+          protocol === 'file:' ||
+          protocol === 'capacitor:' ||
+          typeof window.Capacitor !== 'undefined';
 
-        if (!isStaticBuild) return;
+        if (!isPackagedStatic) return;
 
-        console.log('[app.html] Setting up early fetch interceptor for static build');
+        console.log('[app.html] Setting up early fetch interceptor for packaged static build');
 
         var originalFetch = window.fetch;
         window.fetch = function (input, init) {
@@ -65,13 +76,10 @@
     </script>
 
     <link rel="icon" href="%sveltekit.assets%/favicon.svg" />
-    <!-- Orbitron for the timer display; Albert Sans for the sign-in modal. -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700&family=Albert+Sans:wght@300;400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
+    <!-- Fonts are self-hosted (see @font-face in app.css): no
+         render-blocking Google Fonts CSS round trip, and the packaged
+         Capacitor build has no font startup network dependency. -->
+    <link rel="preload" href="%sveltekit.assets%/fonts/albert-sans-var-latin.woff2" as="font" type="font/woff2" crossorigin />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"

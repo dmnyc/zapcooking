@@ -5,6 +5,7 @@
   import { page } from '$app/stores';
   import { userPublickey, ndk } from '$lib/nostr';
   import { claimNip05, checkUsernameAvailable, validateUsername, updateProfileWithNip05 } from '$lib/nip05Service';
+  import { refreshMembership } from '$lib/stores/membershipStatus';
 
   // --- Tier Configuration ---
   const TIERS: Record<string, {
@@ -16,12 +17,19 @@
     perks: string[];
   }> = {
     genesis: {
-      name: 'Genesis Founder',
+      name: 'Founders Club',
       tagline: "You're part of the beginning.",
       accent: '#F59E0B',
       accentGlow: 'rgba(245, 158, 11, 0.25)',
       badgeIcon: '\u26A1',
-      perks: ['Private relay access', 'NIP-05 verified identity', 'Founder badge on profile', 'Priority support'],
+      perks: [
+        'Lifetime Access \u2014 All Features',
+        'Sous Chef & Nourish',
+        'Cheffy \u2014 Kitchen Companion',
+        'Lightning-Gated Recipes',
+        'Market Access',
+        'Founders Recognition',
+      ],
     },
     cook: {
       name: 'Cook+',
@@ -29,7 +37,12 @@
       accent: '#10B981',
       accentGlow: 'rgba(16, 185, 129, 0.25)',
       badgeIcon: '\uD83C\uDF73',
-      perks: ['Private relay access', 'NIP-05 verified identity', 'Sous Chef AI assistant', 'Ad-free experience'],
+      perks: [
+        'Sous Chef & Nourish',
+        'Cheffy \u2014 Kitchen Companion',
+        'Market Access',
+        'Member Badge & Collections',
+      ],
     },
     pro: {
       name: 'Pro Kitchen',
@@ -37,13 +50,24 @@
       accent: '#8B5CF6',
       accentGlow: 'rgba(139, 92, 246, 0.25)',
       badgeIcon: '\uD83D\uDC68\u200D\uD83C\uDF73',
-      perks: ['Private relay access', 'NIP-05 verified identity', 'Full AI suite access', 'Priority recipe promotion'],
+      perks: [
+        'Sous Chef & Nourish',
+        'Cheffy \u2014 Kitchen Companion',
+        'Lightning-Gated Recipes',
+        'Market Access',
+        'Member Badge & Collections',
+      ],
     },
   };
 
   // --- State ---
   let loading = true;
-  let error: string | null = null;
+  // Which failure a member is looking at, not the developer string that caused it.
+  // The three states differ on what we can honestly claim about their money:
+  //   no-session    — reachable without a purchase, so it makes no payment claim
+  //   not-signed-in — they paid; the signer changed between checkout and return
+  //   incomplete    — they paid; whether registration finished is unknowable here
+  let errorKind: 'no-session' | 'not-signed-in' | 'incomplete' | null = null;
   let showContent = false;
 
   let tierKey = 'cook';
@@ -109,6 +133,15 @@
 
   $: canClaim = hasCustomName && isAvailable === true && !validationError && !isChecking;
 
+  // Support gets told which state the member was in; they can't see the console.
+  $: supportSubject = encodeURIComponent(
+    errorKind === 'no-session'
+      ? 'Membership: no purchase found to confirm'
+      : errorKind === 'not-signed-in'
+        ? 'Membership: paid, not signed in at return'
+        : 'Membership: payment taken, setup did not finish'
+  );
+
   onMount(async () => {
     if (!browser) return;
 
@@ -126,6 +159,10 @@
     if (paymentMethod === 'lightning') {
       nip05 = nip05Param;
       nip05Username = nip05UsernameParam;
+      // Lightning registers the member server-side before redirecting here, so
+      // this branch never calls complete-payment — but the client cache is just
+      // as stale as on the Stripe path, and for the same reason.
+      void refreshMembership($userPublickey);
       // If NIP-05 was already assigned during payment, show success state
       if (nip05Username) {
         chosenName = nip05Username;
@@ -139,12 +176,12 @@
 
     // Stripe flow — complete payment via API
     if (!sessionId) {
-      error = 'No session ID provided';
+      errorKind = 'no-session';
       loading = false;
       return;
     }
     if (!$userPublickey) {
-      error = 'User not logged in';
+      errorKind = 'not-signed-in';
       loading = false;
       return;
     }
@@ -162,13 +199,24 @@
 
       const responseText = await response.text();
       if (!response.ok) {
-        let errorMessage = `Failed to complete payment (${response.status})`;
+        // Not "payment failed" — Stripe already charged; this is our registration call.
+        let errorMessage = `Membership registration failed (${response.status})`;
         try {
           const data = JSON.parse(responseText);
           errorMessage = data.error || errorMessage;
         } catch {}
         throw new Error(errorMessage);
       }
+
+      // Membership is live on the server as of this response. The client store
+      // still holds the {active:false} it read before checkout and has no TTL,
+      // so without this the member is a non-member on every membership surface
+      // — avatar ring, belt, header, Cheffy — until they reload the tab.
+      // Placed on the shared success path so both complete-payment endpoints
+      // (genesis and standard) are covered. Not awaited: consumers subscribe to
+      // membershipStatusMap and update when it lands, and the success screen
+      // must not be able to hang behind a second round trip.
+      void refreshMembership($userPublickey);
 
       const data = JSON.parse(responseText);
       subscriptionEnd = data.subscriptionEnd || null;
@@ -185,7 +233,11 @@
       setTimeout(() => { showContent = true; }, 100);
       initConfetti();
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Failed to complete payment';
+      // Both a non-ok response from us and a dropped connection land here, and
+      // nothing on this page can tell them apart — so the member-facing copy
+      // states what already happened rather than guessing which side failed.
+      console.error('Failed to complete membership registration:', err);
+      errorKind = 'incomplete';
       loading = false;
     }
   });
@@ -334,13 +386,41 @@
       <div class="spinner"></div>
       <p class="loading-text">Completing your membership...</p>
     </div>
-  {:else if error}
+  {:else if errorKind}
+    <!--
+      No link out of this block, and that is deliberate. `session_id` lives only
+      in this page's query string and it is the only key that can complete the
+      registration for this purchase — navigating away discards it. The site
+      header is rendered on every route, so a member still has a way out; they
+      just don't get pushed through one from here. In particular the primary
+      action is never /membership: that is the page selling what they just paid
+      for, offered to the one person who must not buy again.
+    -->
     <div class="error-state">
-      <h1 class="error-heading">Something went wrong</h1>
-      <p class="error-text">{error}</p>
-      <button class="error-button" on:click={() => goto('/membership')}>
-        Back to Membership
-      </button>
+      {#if errorKind === 'no-session'}
+        <h1 class="error-heading">We couldn't find a purchase to confirm</h1>
+        <p class="error-text">
+          If you've just paid and landed here, email us and we'll sort it out.
+        </p>
+      {:else if errorKind === 'not-signed-in'}
+        <h1 class="error-heading">We couldn't finish setting up your membership</h1>
+        <p class="error-text">
+          Your payment went through — this part is on us, not you. Sign in with the
+          account you used at checkout, using <strong>Sign in</strong> at the top of
+          this page, then reload this page and we'll finish it. Don't buy again; we
+          have your payment.
+        </p>
+      {:else}
+        <h1 class="error-heading">We couldn't finish setting up your membership</h1>
+        <p class="error-text">
+          Your payment went through — we have it. What we can't confirm from this
+          page is whether your membership finished setting up. Don't buy again;
+          email us and we'll check and finish it.
+        </p>
+      {/if}
+      <a class="error-button" href="mailto:support@zap.cooking?subject={supportSubject}">
+        Email support@zap.cooking
+      </a>
     </div>
   {:else}
     <div class="content" class:visible={showContent}>
@@ -500,7 +580,7 @@
   .confirmation-page {
     position: relative;
     min-height: 100vh;
-    background: #0F1219;
+    background: var(--color-bg-primary);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -522,7 +602,7 @@
     width: 800px;
     height: 800px;
     border-radius: 50%;
-    background: radial-gradient(circle, rgba(232, 101, 43, 0.3) 0%, transparent 70%);
+    background: radial-gradient(circle, color-mix(in srgb, var(--color-primary) 30%, transparent) 0%, transparent 70%);
     opacity: 0.5;
     pointer-events: none;
     filter: blur(80px);
@@ -549,8 +629,8 @@
   .spinner {
     width: 48px;
     height: 48px;
-    border: 3px solid rgba(232, 101, 43, 0.2);
-    border-top-color: #E8652B;
+    border: 3px solid color-mix(in srgb, var(--color-primary) 20%, transparent);
+    border-top-color: var(--color-primary);
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
     margin: 0 auto 1rem;
@@ -562,31 +642,38 @@
 
   .loading-text {
     font-family: 'DM Sans', sans-serif;
-    color: rgba(255, 255, 255, 0.5);
+    color: var(--color-text-secondary);
     font-size: 15px;
   }
 
   .error-heading {
     font-family: 'Outfit', 'DM Sans', sans-serif;
-    color: #ef4444;
+    color: var(--color-danger);
     font-size: 22px;
     font-weight: 600;
     margin: 0 0 8px 0;
   }
 
+  /* Was 0.45 at 14px for a one-line developer string. It now carries the only
+     instructions a member in this state gets, so it has to survive being read
+     by someone who has just been frightened. */
   .error-text {
     font-family: 'DM Sans', sans-serif;
-    color: rgba(255, 255, 255, 0.45);
-    font-size: 14px;
-    margin: 0 0 24px 0;
+    color: var(--color-text-secondary);
+    font-size: 15px;
+    line-height: 1.6;
+    max-width: 34rem;
+    margin: 0 auto 24px;
   }
 
   .error-button {
+    display: inline-block;
+    text-decoration: none;
     padding: 12px 28px;
     border-radius: 12px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: rgba(255, 255, 255, 0.05);
-    color: rgba(255, 255, 255, 0.6);
+    border: 1px solid var(--color-input-border);
+    background: var(--color-bg-secondary);
+    color: var(--color-text-secondary);
     font-family: 'DM Sans', sans-serif;
     font-size: 14px;
     font-weight: 500;
@@ -595,8 +682,8 @@
   }
 
   .error-button:hover {
-    background: rgba(255, 255, 255, 0.08);
-    color: #fff;
+    background: var(--color-input-bg);
+    color: var(--color-text-primary);
   }
 
   /* ===== Main content ===== */
@@ -641,7 +728,7 @@
     font-weight: 700;
     text-align: center;
     margin: 20px 0 0 0;
-    background: linear-gradient(135deg, #F28C5A 0%, #E8652B 50%, #C4501E 100%);
+    background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-primary) 50%, var(--color-primary) 100%);
     -webkit-background-clip: text;
     -webkit-text-fill-color: transparent;
     background-clip: text;
@@ -653,15 +740,15 @@
   .tagline {
     font-family: 'DM Sans', sans-serif;
     font-size: 16px;
-    color: rgba(255, 255, 255, 0.45);
+    color: var(--color-caption);
     text-align: center;
     margin: 10px 0 32px 0;
   }
 
   /* ===== Status bar ===== */
   .status-bar {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: var(--color-bg-secondary);
+    border: 1px solid var(--color-input-border);
     border-radius: 16px;
     padding: 18px 24px;
     margin-bottom: 20px;
@@ -689,20 +776,20 @@
   .status-text {
     font-family: 'DM Sans', sans-serif;
     font-size: 14px;
-    color: rgba(255, 255, 255, 0.55);
+    color: var(--color-text-secondary);
   }
 
   .status-date {
     font-family: 'DM Sans', sans-serif;
     font-size: 14px;
-    color: #E8652B;
+    color: var(--color-primary);
     font-weight: 600;
   }
 
   /* ===== Perks card ===== */
   .perks-card {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: var(--color-bg-secondary);
+    border: 1px solid var(--color-input-border);
     border-radius: 16px;
     padding: 20px 24px;
     margin-bottom: 24px;
@@ -712,7 +799,7 @@
     font-family: 'DM Sans', sans-serif;
     font-size: 12px;
     font-weight: 600;
-    color: rgba(255, 255, 255, 0.25);
+    color: var(--color-caption);
     text-transform: uppercase;
     letter-spacing: 0.08em;
     margin: 0 0 14px 0;
@@ -754,21 +841,21 @@
   .perk-text {
     font-family: 'DM Sans', sans-serif;
     font-size: 14px;
-    color: rgba(255, 255, 255, 0.6);
+    color: var(--color-text-secondary);
   }
 
   /* ===== Username claim card ===== */
   .claim-card {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    background: var(--color-bg-secondary);
+    border: 1px solid var(--color-input-border);
     border-radius: 20px;
     padding: 32px 28px;
     transition: border-color 0.4s ease, box-shadow 0.4s ease;
   }
 
   .claim-card.has-username {
-    border-color: rgba(232, 101, 43, 0.31);
-    box-shadow: 0 0 30px rgba(232, 101, 43, 0.3);
+    border-color: color-mix(in srgb, var(--color-primary) 31%, transparent);
+    box-shadow: 0 0 30px color-mix(in srgb, var(--color-primary) 30%, transparent);
   }
 
   /* Preview pill */
@@ -781,8 +868,8 @@
     display: inline-flex;
     align-items: center;
     gap: 10px;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    background: var(--color-bg-secondary);
+    border: 1px solid var(--color-input-border);
     border-radius: 50px;
     padding: 14px 24px;
     transition: all 0.4s ease;
@@ -790,8 +877,8 @@
   }
 
   .preview-pill.has-username {
-    background: rgba(255, 255, 255, 0.06);
-    border-color: rgba(255, 255, 255, 0.12);
+    background: var(--color-bg-secondary);
+    border-color: var(--color-input-border);
     transform: scale(1.02);
   }
 
@@ -799,12 +886,12 @@
     width: 26px;
     height: 26px;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.1);
+    background: var(--color-bg-secondary);
     display: flex;
     align-items: center;
     justify-content: center;
     font-size: 13px;
-    color: #fff;
+    color: var(--color-text-primary);
     flex-shrink: 0;
     transition: background 0.4s ease, box-shadow 0.4s ease;
   }
@@ -817,17 +904,17 @@
   .preview-name {
     font-family: 'JetBrains Mono', 'Fira Code', monospace;
     font-size: 16px;
-    color: rgba(255, 255, 255, 0.3);
+    color: var(--color-caption);
     letter-spacing: -0.02em;
     transition: color 0.3s ease;
   }
 
   .preview-name.active {
-    color: #fff;
+    color: var(--color-text-primary);
   }
 
   .preview-domain {
-    color: rgba(255, 255, 255, 0.25);
+    color: var(--color-caption);
   }
 
   /* Claim headings */
@@ -835,7 +922,7 @@
     font-family: 'Outfit', 'DM Sans', sans-serif;
     font-size: 19px;
     font-weight: 600;
-    color: #fff;
+    color: var(--color-text-primary);
     text-align: center;
     margin: 0 0 6px 0;
   }
@@ -843,7 +930,7 @@
   .claim-subtext {
     font-family: 'DM Sans', sans-serif;
     font-size: 14px;
-    color: rgba(255, 255, 255, 0.4);
+    color: var(--color-caption);
     text-align: center;
     margin: 0 0 24px 0;
     line-height: 1.5;
@@ -853,16 +940,16 @@
   .input-wrapper {
     display: flex;
     align-items: center;
-    background: rgba(0, 0, 0, 0.35);
+    background: var(--color-input-bg);
     border-radius: 14px;
-    border: 2px solid rgba(255, 255, 255, 0.08);
+    border: 2px solid var(--color-input-border);
     padding: 4px 6px 4px 4px;
     transition: border-color 0.3s ease, box-shadow 0.3s ease;
   }
 
   .input-wrapper.focused {
-    border-color: #E8652B;
-    box-shadow: 0 0 20px rgba(232, 101, 43, 0.3);
+    border-color: var(--color-primary);
+    box-shadow: 0 0 20px color-mix(in srgb, var(--color-primary) 30%, transparent);
   }
 
   .username-input {
@@ -872,19 +959,19 @@
     outline: none;
     font-family: 'JetBrains Mono', 'Fira Code', monospace;
     font-size: 16px;
-    color: #fff;
+    color: var(--color-text-primary);
     padding: 12px 14px;
     min-width: 0;
   }
 
   .username-input::placeholder {
-    color: rgba(255, 255, 255, 0.2);
+    color: var(--color-caption);
   }
 
   .input-suffix {
     font-family: 'JetBrains Mono', monospace;
     font-size: 14px;
-    color: rgba(255, 255, 255, 0.2);
+    color: var(--color-caption);
     padding-right: 12px;
     white-space: nowrap;
   }
@@ -893,21 +980,21 @@
   .validation-error {
     font-family: 'DM Sans', sans-serif;
     font-size: 12px;
-    color: #ef4444;
+    color: var(--color-danger);
     margin: 8px 0 0 4px;
   }
 
   .validation-checking {
     font-family: 'DM Sans', sans-serif;
     font-size: 12px;
-    color: rgba(255, 255, 255, 0.3);
+    color: var(--color-caption);
     margin: 8px 0 0 4px;
   }
 
   .validation-available {
     font-family: 'DM Sans', sans-serif;
     font-size: 12px;
-    color: #22C55E;
+    color: var(--color-success);
     margin: 8px 0 0 4px;
   }
 
@@ -924,8 +1011,8 @@
     padding: 15px 24px;
     border-radius: 14px;
     border: none;
-    background: rgba(255, 255, 255, 0.05);
-    color: rgba(255, 255, 255, 0.3);
+    background: var(--color-bg-secondary);
+    color: var(--color-caption);
     font-family: 'DM Sans', sans-serif;
     font-size: 16px;
     font-weight: 600;
@@ -935,14 +1022,14 @@
   }
 
   .claim-button.active {
-    background: linear-gradient(135deg, #F28C5A 0%, #E8652B 50%, #C4501E 100%);
-    color: #fff;
+    background: linear-gradient(135deg, var(--color-action) 0%, var(--color-action) 50%, var(--color-action) 100%);
+    color: var(--color-on-action);
     cursor: pointer;
-    box-shadow: 0 4px 20px rgba(232, 101, 43, 0.3);
+    box-shadow: 0 4px 20px color-mix(in srgb, var(--color-primary) 30%, transparent);
   }
 
   .claim-button.active:hover {
-    box-shadow: 0 6px 28px rgba(232, 101, 43, 0.4);
+    box-shadow: 0 6px 28px color-mix(in srgb, var(--color-primary) 40%, transparent);
     transform: translateY(-1px);
   }
 
@@ -955,9 +1042,9 @@
     width: 100%;
     padding: 12px 24px;
     border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--color-input-border);
     background: transparent;
-    color: rgba(255, 255, 255, 0.25);
+    color: var(--color-caption);
     font-family: 'DM Sans', sans-serif;
     font-size: 13px;
     cursor: pointer;
@@ -965,8 +1052,8 @@
   }
 
   .skip-button:hover {
-    border-color: rgba(255, 255, 255, 0.1);
-    color: rgba(255, 255, 255, 0.4);
+    border-color: var(--color-input-border);
+    color: var(--color-caption);
   }
 
   .skip-button:disabled {
@@ -992,7 +1079,7 @@
     align-items: center;
     justify-content: center;
     font-size: 22px;
-    color: #fff;
+    color: var(--color-on-action);
     margin-bottom: 16px;
     box-shadow: 0 0 24px rgba(34, 197, 94, 0.3);
   }
@@ -1001,21 +1088,21 @@
     font-family: 'Outfit', 'DM Sans', sans-serif;
     font-size: 20px;
     font-weight: 600;
-    color: #fff;
+    color: var(--color-text-primary);
     margin: 0 0 8px 0;
   }
 
   .success-nip05 {
     font-family: 'JetBrains Mono', monospace;
     font-size: 15px;
-    color: #22C55E;
+    color: var(--color-success);
     margin: 0 0 6px 0;
   }
 
   .success-subtext {
     font-family: 'DM Sans', sans-serif;
     font-size: 13px;
-    color: rgba(255, 255, 255, 0.35);
+    color: var(--color-caption);
     margin: 0 0 24px 0;
     line-height: 1.6;
   }
@@ -1024,18 +1111,18 @@
     padding: 14px 36px;
     border-radius: 14px;
     border: none;
-    background: linear-gradient(135deg, #F28C5A 0%, #E8652B 50%, #C4501E 100%);
-    color: #fff;
+    background: linear-gradient(135deg, var(--color-action) 0%, var(--color-action) 50%, var(--color-action) 100%);
+    color: var(--color-on-action);
     font-family: 'DM Sans', sans-serif;
     font-size: 15px;
     font-weight: 600;
     cursor: pointer;
-    box-shadow: 0 4px 20px rgba(232, 101, 43, 0.3);
+    box-shadow: 0 4px 20px color-mix(in srgb, var(--color-primary) 30%, transparent);
     transition: all 0.3s ease;
   }
 
   .start-cooking-button:hover {
-    box-shadow: 0 6px 28px rgba(232, 101, 43, 0.4);
+    box-shadow: 0 6px 28px color-mix(in srgb, var(--color-primary) 40%, transparent);
     transform: translateY(-1px);
   }
 
@@ -1049,8 +1136,8 @@
     padding: 14px 36px;
     border-radius: 14px;
     border: none;
-    background: linear-gradient(135deg, #34D399 0%, #22C55E 50%, #16A34A 100%);
-    color: #fff;
+    background: linear-gradient(135deg, var(--color-action) 0%, var(--color-action) 50%, var(--color-action) 100%);
+    color: var(--color-on-action);
     font-family: 'DM Sans', sans-serif;
     font-size: 15px;
     font-weight: 600;
@@ -1073,7 +1160,7 @@
   .profile-update-error {
     font-family: 'DM Sans', sans-serif;
     font-size: 13px;
-    color: #ef4444;
+    color: var(--color-danger);
     margin: 0 0 16px 0;
   }
 

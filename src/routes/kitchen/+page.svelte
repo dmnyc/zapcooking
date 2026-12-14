@@ -37,14 +37,15 @@
   <meta property="og:type" content="website" />
   <meta property="og:title" content="The Kitchen - zap.cooking" />
   <meta property="og:description" content="The Kitchen is Zap Cooking's primary public feed relay. Discover global food content, follow your favorite cooks, and engage with the community." />
-  <meta property="og:image" content="https://zap.cooking/logo_with_text.png" />
+  <!-- og:image / twitter:image / twitter:card come from the `{#if !hasCustomOgTags}`
+       block in +layout.svelte's <svelte:head>. This route is not in `hasCustomOgTags`,
+       so the layout's set is emitted here and a page-level copy would be a second,
+       silently-drifting claim. -->
 
-  <meta name="twitter:card" content="summary" />
   <meta property="twitter:domain" content="zap.cooking" />
   <meta property="twitter:url" content="https://zap.cooking/kitchen" />
   <meta name="twitter:title" content="The Kitchen - zap.cooking" />
   <meta name="twitter:description" content="The Kitchen is Zap Cooking's primary public feed relay. Discover global food content, follow your favorite cooks, and engage with the community." />
-  <meta property="twitter:image" content="https://zap.cooking/logo_with_text.png" />
 </svelte:head>
 
 <PullToRefresh bind:this={pullToRefreshEl} on:refresh={handleRefresh}>
@@ -77,7 +78,7 @@
       >
         Global Food
         {#if activeTab === 'global'}
-          <span class="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-orange-500 to-amber-500"></span>
+          <span class="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-primary to-primary"></span>
         {/if}
       </button>
 
@@ -92,7 +93,7 @@
       >
         Following
         {#if activeTab === 'following'}
-          <span class="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-orange-500 to-amber-500"></span>
+          <span class="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-primary to-primary"></span>
         {/if}
       </button>
 
@@ -103,7 +104,7 @@
       >
         Notes & Replies
         {#if activeTab === 'replies'}
-          <span class="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-orange-500 to-amber-500"></span>
+          <span class="absolute bottom-0 left-0 right-0 h-0.5 bg-gradient-to-r from-primary to-primary"></span>
         {/if}
       </button>
     </div>
