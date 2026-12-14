@@ -8,10 +8,11 @@ import type { Notification } from './notificationStore';
 
 export type ActivityPeriod = '24h' | '7d';
 
-/** A chart's lines, in the order its legend lists them. */
 export type ActivitySeriesKey = 'notes' | 'reactions' | 'zaps';
 
-export const ACTIVITY_SERIES: readonly ActivitySeriesKey[] = ['notes', 'reactions', 'zaps'];
+/** A chart's lines, in the order its legend lists them: the tabs' order (Zaps, then
+ *  Replies and Mentions), with reactions, which have no tab, last. */
+export const ACTIVITY_SERIES: readonly ActivitySeriesKey[] = ['zaps', 'notes', 'reactions'];
 
 /** The tab the chart is drawn for: the tab's own notification types, nothing else. */
 export type ActivityChartMode = 'all' | 'zaps' | 'replies' | 'mentions';
@@ -23,9 +24,9 @@ const MODES: Record<
   all: {
     title: 'Activity',
     series: [
+      ['zaps', ['zap']],
       ['notes', ['comment', 'mention']],
-      ['reactions', ['reaction', 'repost']],
-      ['zaps', ['zap']]
+      ['reactions', ['reaction', 'repost']]
     ]
   },
   zaps: { title: 'Zap activity', series: [['zaps', ['zap']]] },
@@ -109,11 +110,20 @@ const PLOT_H = VIEW_H - PAD_TOP - PAD_BOTTOM;
 const BASELINE_Y = PAD_TOP + PLOT_H;
 const HOUR_MS = 3600 * 1000;
 
-export function chartLayout(yMax: number): ChartLayout {
+/** The narrowest the chart is laid out at; narrower, it scales down. */
+export const MIN_VIEW_W = 280;
+
+/**
+ * @param viewW the drawing's width in user units. The web card passes its rendered width so
+ * one unit is one pixel and labels and strokes keep their size however wide the card is;
+ * the default is Sidecar's 360.
+ */
+export function chartLayout(yMax: number, viewW: number = VIEW_W): ChartLayout {
+  const w = Number.isFinite(viewW) ? Math.max(MIN_VIEW_W, Math.round(viewW)) : VIEW_W;
   const padLeft = yMax >= 100 ? 30 : 24;
-  const plotW = VIEW_W - padLeft - PAD_RIGHT;
+  const plotW = w - padLeft - PAD_RIGHT;
   return {
-    viewW: VIEW_W,
+    viewW: w,
     viewH: VIEW_H,
     padLeft,
     padRight: PAD_RIGHT,

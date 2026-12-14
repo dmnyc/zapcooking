@@ -7,6 +7,7 @@ import {
   chartHorizon,
   chartLayout,
   chartSeriesKeys,
+  MIN_VIEW_W,
   chartSeriesOf,
   chartTitle,
   computeYTicks,
@@ -110,6 +111,12 @@ describe('axis, layout and formatting', () => {
     expect(computeYTicks(100)).toEqual({ yMax: 100, ticks: [0, 50, 100] });
     expect(computeYTicks(101)).toEqual({ yMax: 102, ticks: [0, 51, 102] });
     expect(computeYTicks(Number.NaN)).toEqual({ yMax: 1, ticks: [0, 1] });
+  });
+
+  it('lays out at the width it is drawn, never narrower than the minimum', () => {
+    expect(chartLayout(6, 640)).toMatchObject({ viewW: 640, plotW: 640 - 24 - 10, viewH: 92 });
+    expect(chartLayout(6, 200).viewW).toBe(MIN_VIEW_W);
+    expect(chartLayout(6, Number.NaN).viewW).toBe(360);
   });
 
   it('layout widens for three-digit tops', () => {
@@ -235,7 +242,9 @@ describe('what each tab charts', () => {
   });
 
   it('series membership follows the tab', () => {
-    expect(chartSeriesKeys('all')).toEqual([...ACTIVITY_SERIES]);
+    // The legend reads in the tabs' order: Zaps, then Replies/Mentions, then reactions.
+    expect(chartSeriesKeys('all')).toEqual(['zaps', 'notes', 'reactions']);
+    expect([...ACTIVITY_SERIES]).toEqual(['zaps', 'notes', 'reactions']);
     expect(chartSeriesOf('all', 'comment')).toBe('notes');
     expect(chartSeriesOf('all', 'mention')).toBe('notes');
     expect(chartSeriesOf('all', 'reaction')).toBe('reactions');

@@ -31,8 +31,9 @@ An activity chart card above the notification list, drawn for the tab the user i
 - **Card:** a summary line, a range label, and the chart.
   - Single-series tabs: a glyph in the series color, the count ("31 notes"); on the zaps
     chart also " · 2.1k sats".
-  - All: a glyph and a count per series, in the order notes, reactions, zaps. The colored
-    glyphs are the legend.
+  - All: a glyph and a count per series, in the app's tab order: the series whose tab
+    comes first leads, and a series with no tab goes last (web: zaps, notes, reactions).
+    Sidecar's bell uses notes, reactions, zaps. The colored glyphs are the legend.
   - Range label: "Last 24h" or "Last 7 days". While a bucket is scrubbed it reads that
     bucket's range instead ("2 PM – 3 PM", "Mon, Dec 8").
 - **Chart** (plot area 360 × 92 units, scaled to the card's width): y labels at the left (0,
@@ -162,12 +163,16 @@ Branch `feat/notification-activity-charts`, from `upstream/main`.
 | `src/lib/notificationActivityPrefs.ts` | Period and open in `localStorage` (`zc_notification_activity_chart`) |
 | `src/lib/notificationStore.ts` | `visibleFrom` extracted from `visibleNotifications`; `parseNotification` and `buildSubscriptionRelaySet` exported |
 | `src/components/notifications/ActivityChart.svelte` | The card |
-| `src/routes/notifications/+page.svelte` | Card mounted between the tabs and the list; pull-to-refresh forces the backfill |
+| `src/routes/notifications/+page.svelte` | List left-aligned like the Community feed; the card in a `RightRail wide` from 1440px, above the list below that (one instance either way); pull-to-refresh forces the backfill |
 | `src/lib/notificationActivity{Chart,History}.test.ts` | The test matrix |
 
 Differences from the plan below: the modules sit flat in `src/lib/` beside
 `notificationStore.ts` instead of under `src/lib/notifications/`, and the plot uses
-`touch-action: pan-y` so a vertical swipe over the chart still scrolls the page.
+`touch-action: pan-y` so a vertical swipe over the chart still scrolls the page. The
+SVG is drawn one unit to a pixel (`chartLayout(yMax, viewW)` with the measured width, at
+least 280) instead of scaling a fixed 360-unit drawing, so labels and strokes keep their
+size on a 640px card; the height stays 92. Native ports should do the same: measure the
+width, keep the text size.
 
 
 - `src/routes/notifications/+page.svelte` is the tab: All / Zaps / Replies / Mentions, a

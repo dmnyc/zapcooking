@@ -103,14 +103,15 @@
     tab: ActivityChartMode,
     marks: ActivityHorizon,
     at: number,
-    period: ActivityPeriod
+    period: ActivityPeriod,
+    width: number
   ): ChartModel {
     const series = buildChartSeries(items, tab, period, at);
     const keys = chartSeriesKeys(tab);
     let maxCount = 0;
     for (const key of keys) maxCount = Math.max(maxCount, series[key]!.maxCount);
     const { yMax, ticks } = computeYTicks(maxCount);
-    const layout = chartLayout(yMax);
+    const layout = chartLayout(yMax, width);
     const byKey: ChartModel['byKey'] = {};
     let empty = true;
     for (const key of keys) {
@@ -172,7 +173,9 @@
 
   $: period = $activityChartPrefs.period;
   $: open = $activityChartPrefs.open;
-  $: model = buildModel(notifications, mode, horizon, nowSec, period);
+  // Drawn one unit to a pixel, so the axis text and lines keep their size on a wide card.
+  let svgWidth = VIEW_W;
+  $: model = buildModel(notifications, mode, horizon, nowSec, period, svgWidth);
   $: lead = model.byKey[model.keys[0]]!;
   $: view = summarize(model, mode, period);
   // The week's history feeds every tab's chart; one fetch, gated by its own TTL.
@@ -183,7 +186,19 @@
   onMount(() => {
     mounted = true;
     const timer = setInterval(() => (nowSec = Math.floor(Date.now() / 1000)), 60_000);
-    return () => clearInterval(timer);
+    let ro: ResizeObserver | undefined;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(([entry]) => {
+        const w = Math.round(entry.contentRect.width);
+        // Closed, the card has no width worth laying out for.
+        if (w > 0 && w !== svgWidth) svgWidth = w;
+      });
+      ro.observe(svgEl);
+    }
+    return () => {
+      clearInterval(timer);
+      ro?.disconnect();
+    };
   });
 
   function svgX(e: PointerEvent): number {
@@ -283,7 +298,7 @@
 
         <svg
           class="activity-chart-svg"
-          viewBox="0 0 {VIEW_W} {VIEW_H}"
+          viewBox="0 0 {model.layout.viewW} {VIEW_H}"
           role="img"
           aria-label={view.label}
           bind:this={svgEl}
