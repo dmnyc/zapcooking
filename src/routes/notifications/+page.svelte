@@ -22,6 +22,7 @@
   import AvatarStack from '../../components/notifications/AvatarStack.svelte';
   import NotifText from '../../components/notifications/NotifText.svelte';
   import ActivityChart from '../../components/notifications/ActivityChart.svelte';
+  import RightRail from '../../components/RightRail.svelte';
   import CustomName from '../../components/CustomName.svelte';
   import { userPublickey, ndk } from '$lib/nostr';
   import { onMount } from 'svelte';
@@ -191,6 +192,18 @@
   $: chartItems = $chartNotifications.filter((n) => {
     const refId = getReferencedEventId(n);
     return !(refId && hellthreadEventIds.has(refId));
+  });
+
+  // From 1440px the chart moves into the right rail beside the list (RightRail `wide`
+  // appears at the same width); below that it sits above the list. One card either way.
+  const RAIL_QUERY = '(min-width: 1440px)';
+  let chartInRail = false;
+  onMount(() => {
+    const mq = window.matchMedia(RAIL_QUERY);
+    const sync = () => (chartInRail = mq.matches);
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
   });
 
   // Build display items (grouped reactions / small zaps) from filtered notifications
@@ -752,7 +765,10 @@
 </svelte:head>
 
 <PullToRefresh bind:this={pullToRefreshEl} on:refresh={handleRefresh}>
-  <div class="max-w-2xl mx-auto px-4 py-8">
+  <!-- The list column, left-aligned like the Community feed, and from 1440px the
+       activity chart in the right rail beside it. -->
+  <div class="notif-columns">
+  <div class="max-w-2xl w-full min-w-0 px-4 py-8">
     <div class="flex items-center justify-between mb-6">
       <h1 class="text-2xl font-bold">Notifications</h1>
     </div>
@@ -810,11 +826,13 @@
       </div>
 
       <!-- Activity chart: one card, drawn for the tab you are on -->
-      <ActivityChart
-        notifications={chartItems}
-        mode={activeTab}
-        horizon={$activityHistory?.horizon ?? {}}
-      />
+      {#if !chartInRail}
+        <ActivityChart
+          notifications={chartItems}
+          mode={activeTab}
+          horizon={$activityHistory?.horizon ?? {}}
+        />
+      {/if}
 
       {#if $visibleNotifications.length === 0 && $notificationsLoading}
       <div class="flex flex-col items-center text-center py-12 text-caption">
@@ -987,9 +1005,30 @@
     {/if}
     {/if}
   </div>
+  {#if chartInRail && $userPublickey}
+    <RightRail wide>
+      <div class="notif-rail-chart">
+        <ActivityChart
+          notifications={chartItems}
+          mode={activeTab}
+          horizon={$activityHistory?.horizon ?? {}}
+        />
+      </div>
+    </RightRail>
+  {/if}
+  </div>
 </PullToRefresh>
 
 <style>
+  /* The rail stretches to the list's height so its card can stick (RightRail `wide`). */
+  .notif-columns {
+    display: flex;
+    gap: 2rem;
+  }
+  /* Line the card's bar up with the page title, below the list's py-8. */
+  .notif-rail-chart {
+    padding-top: 1rem;
+  }
   .scrollbar-hide {
     -ms-overflow-style: none;
     scrollbar-width: none;
