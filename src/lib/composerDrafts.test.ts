@@ -10,6 +10,8 @@ import {
   needsDecrypt,
   contentSum,
   liveWraps,
+  blankedWraps,
+  nip09Deletions,
   mergeRemote,
   buildInner,
   parseInner,
@@ -354,7 +356,7 @@ describe('sync', () => {
     useDraftScope('d'.repeat(64)); // the store holds another account's drafts
     const r = writeDraft({}, {}, null, note('Not yours'), 1000, ids);
     storeDrafts(r.all, r.blanks);
-    expect(await createDraftSync(io).sync()).toEqual({ pushed: 0, blanked: 0, pulled: 0, failed: 0, decrypted: 0 });
+    expect(await createDraftSync(io).sync()).toEqual({ pushed: 0, blanked: 0, pulled: 0, removed: 0, failed: 0, decrypted: 0 });
     expect(published).toEqual([]);
   });
 
@@ -454,10 +456,16 @@ describe('sync', () => {
       const { io, published } = fakeRelays();
       io.core = core;
       const sync = createDraftSync(io);
-      let release!: () => void;
+      // Every read held until released (one per relay, asked in parallel).
+      const held: (() => void)[] = [];
+      let released = false;
+      const release = () => {
+        released = true;
+        held.splice(0).forEach((ok) => ok());
+      };
       const query = io.query;
       io.query = async (r, f) => {
-        await new Promise<void>((ok) => (release = ok));
+        if (!released) await new Promise<void>((ok) => held.push(ok));
         return query(r, f);
       };
       const opening = sync.sync(); // nothing to send yet; now reading
@@ -572,5 +580,184 @@ describe('sync', () => {
       expect(localIds).toContain('a-staged');
       expect(localIds).toContain('b-staged');
     });
+  });
+});
+
+describe('an untouched draft keeps its time', () => {
+  it('saving the same content again keeps updatedAt; an edit moves it', () => {
+    let r = writeDraft({}, {}, null, note('Soup'), 1000, ids);
+    r = writeDraft(r.all, r.blanks, r.id, note('Soup'), 9000, ids); // opened, Sync now, tab switch
+    expect(r.all[r.id!].updatedAt).toBe(1000);
+    r = writeDraft(r.all, r.blanks, r.id, note('Soup weather'), 12000, ids);
+    expect(r.all[r.id!].updatedAt).toBe(12000);
+  });
+
+  it('a relay draft saved unchanged keeps the time it came with', () => {
+    const merged = mergeRemote({}, {}, [{ d: 'sidecar-1', k: 1, at: 1_790_000_000, fields: note('From Sidecar') }]);
+    const r = writeDraft(merged.all, merged.blanks, 'sidecar-1', note('From Sidecar'), 1_800_000_000_000, ids);
+    expect(r.all['sidecar-1'].updatedAt).toBe(1_790_000_000_000);
+    expect(needsPush(r.all['sidecar-1'])).toBe(false);
+  });
+});
+
+describe('drafts deleted in another app', () => {
+  const pulled = () =>
+    mergeRemote({}, {}, [{ d: 'sidecar-1', k: 1, at: 100, fields: note('From Sidecar') }]);
+
+  it('a deletion newer than the copy held here removes it', () => {
+    const { all } = pulled();
+    expect(mergeRemote(all, {}, [], [{ d: 'sidecar-1', at: 200 }]).all).toEqual({});
+  });
+
+  it('a deletion older than the copy held here leaves it', () => {
+    const { all } = pulled();
+    expect(Object.keys(mergeRemote(all, {}, [], [{ d: 'sidecar-1', at: 50 }]).all)).toEqual(['sidecar-1']);
+  });
+
+  it('a local edit not yet pushed survives the deletion', () => {
+    const { all } = pulled();
+    const edited = writeDraft(all, {}, 'sidecar-1', note('Edited here'), 150_000, ids).all;
+    expect(mergeRemote(edited, {}, [], [{ d: 'sidecar-1', at: 200 }]).all['sidecar-1'].text).toBe('Edited here');
+  });
+
+  it('a draft that never reached the relays is not touched', () => {
+    const r = writeDraft({}, {}, null, note('Local only'), 1000, ids);
+    expect(mergeRemote(r.all, {}, [], [{ d: r.id!, at: 999_999 }]).all).toEqual(r.all);
+  });
+
+  it('reads blanks and NIP-09 deletions from the wraps', () => {
+    const me = 'e'.repeat(64);
+    const w = (d: string, at: number, content: string) => ({
+      id: d + at,
+      pubkey: me,
+      kind: 31234,
+      created_at: at,
+      content,
+      tags: [['d', d], ['k', '1111']]
+    });
+    expect(blankedWraps([w('a', 1, 'x'), w('a', 2, ''), w('b', 2, ''), w('b', 3, 'y')], me)).toEqual([
+      { d: 'a', at: 2 }
+    ]);
+    const del = (at: number, a: string, pubkey = me) => ({
+      id: 'del' + at,
+      pubkey,
+      kind: 5,
+      created_at: at,
+      content: '',
+      tags: [['a', a]]
+    });
+    expect(
+      nip09Deletions(
+        [del(5, `31234:${me}:a`), del(9, `31234:${me}:a`), del(7, `30023:${me}:b`), del(8, `31234:${'f'.repeat(64)}:c`, 'f'.repeat(64))],
+        me
+      )
+    ).toEqual([{ d: 'a', at: 9 }]);
+  });
+});
+
+describe('sync: deletions and reading every wrap', () => {
+  const me = 'c'.repeat(64);
+  beforeEach(() => useDraftScope(me));
+
+  function relays() {
+    const held: any[] = [];
+    const filters: any[] = [];
+    let clock = 1_800_000_000_000;
+    const io: SyncIO = {
+      core,
+      NT: nostrTools,
+      selfPubkey: () => me,
+      encrypt: async (p) => 'enc:' + p,
+      decrypt: async (c) => (c.startsWith('enc:') ? c.slice(4) : c),
+      writeRelays: async () => ['wss://private.test'],
+      readRelays: async () => ['wss://private.test', 'wss://write.test'],
+      publish: async (_r, e) => void held.push({ ...e, id: `pub${held.length}`, pubkey: me }),
+      // A relay as a relay answers: by kind, #a, until, newest first, capped at limit.
+      query: async (r, f: any) => {
+        filters.push({ relays: r, ...f });
+        let out = held.filter((e) => f.kinds.includes(e.kind));
+        if (f['#a']) out = out.filter((e) => e.tags.some((t: string[]) => t[0] === 'a' && f['#a'].includes(t[1])));
+        if (f.until !== undefined) out = out.filter((e) => e.created_at <= f.until);
+        out.sort((a, b) => b.created_at - a.created_at);
+        return f.limit ? out.slice(0, f.limit) : out;
+      },
+      now: () => (clock += 1000)
+    };
+    return { io, held, filters };
+  }
+  const sidecarWrap = (d: string, at: number, content: string) => ({
+    id: `${d}@${at}`,
+    pubkey: me,
+    kind: 31234,
+    created_at: at,
+    content,
+    tags: [['d', d], ['k', '1']]
+  });
+  const sealed = (text: string) => 'enc:' + JSON.stringify({ kind: 1, content: text, tags: [], created_at: 1 });
+
+  async function pulledOnce(held: any[], io: SyncIO) {
+    held.push(sidecarWrap('sidecar-1', 1_790_000_000, sealed('From Sidecar')));
+    const sync = createDraftSync(io);
+    await sync.sync();
+    expect(Object.keys(loadDrafts())).toEqual(['sidecar-1']);
+    return sync;
+  }
+
+  it('a draft Sidecar blanked is removed here', async () => {
+    const { io, held } = relays();
+    const sync = await pulledOnce(held, io);
+    held.push(sidecarWrap('sidecar-1', 1_790_000_100, ''));
+    expect(await sync.sync()).toMatchObject({ removed: 1, blanked: 0 });
+    expect(loadDrafts()).toEqual({});
+  });
+
+  it('a draft iOS deleted (an encrypted, empty inner note) is removed here', async () => {
+    const { io, held } = relays();
+    const sync = await pulledOnce(held, io);
+    held.push(sidecarWrap('sidecar-1', 1_790_000_100, 'enc:' + JSON.stringify({ kind: 1, content: '', tags: [], created_at: 2 })));
+    expect(await sync.sync()).toMatchObject({ removed: 1 });
+    expect(loadDrafts()).toEqual({});
+  });
+
+  it('a draft deleted with NIP-09, gone from the relays entirely, is removed here', async () => {
+    const { io, held } = relays();
+    const sync = await pulledOnce(held, io);
+    held.length = 0; // the relay honored the deletion: neither copy is left
+    held.push({ id: 'k5', pubkey: me, kind: 5, created_at: 1_790_000_100, content: '', tags: [['a', `31234:${me}:sidecar-1`]] });
+    expect(await sync.sync()).toMatchObject({ removed: 1 });
+    expect(loadDrafts()).toEqual({});
+  });
+
+  it('a draft edited here since the deletion is kept, and goes up again', async () => {
+    const { io, held } = relays();
+    const sync = await pulledOnce(held, io);
+    const r = writeDraft(loadDrafts(), loadBlanks(), 'sidecar-1', note('Still writing'), Date.now(), ids);
+    storeDrafts(r.all, r.blanks);
+    held.push(sidecarWrap('sidecar-1', 1_790_000_100, ''));
+    await sync.sync();
+    expect(loadDrafts()['sidecar-1'].text).toBe('Still writing');
+  });
+
+  it('asks each relay on its own, without #k, and pages past the first 200', async () => {
+    const { io, held, filters } = relays();
+    for (let i = 0; i < 260; i++) held.push(sidecarWrap(`old-${i}`, 1_700_000_000 + i, ''));
+    held.push(sidecarWrap('oldest-live', 1_600_000_000, sealed('Way back')));
+    await createDraftSync(io).sync();
+    expect(loadDrafts()['oldest-live']?.text).toBe('Way back');
+    const wrapQueries = filters.filter((f) => f.kinds.includes(31234));
+    expect(wrapQueries.every((f) => f.relays.length === 1 && !('#k' in f))).toBe(true);
+    expect(new Set(wrapQueries.map((f) => f.relays[0]))).toEqual(new Set(['wss://private.test', 'wss://write.test']));
+    expect(wrapQueries.some((f) => f.until !== undefined)).toBe(true);
+  });
+
+  it('one relay failing does not fail the read', async () => {
+    const { io, held } = relays();
+    held.push(sidecarWrap('sidecar-1', 1_790_000_000, sealed('From Sidecar')));
+    const query = io.query;
+    io.query = async (r, f) => {
+      if (r[0] === 'wss://write.test') throw new Error('timeout');
+      return query(r, f);
+    };
+    expect(await createDraftSync(io).sync()).toMatchObject({ failed: 0, pulled: 1 });
   });
 });

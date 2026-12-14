@@ -99,8 +99,10 @@ const publishDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>();
 // migration (#897) can tell its fetched copy has been superseded.
 const lastDraftWriteAt = new Map<string, number>();
 
-// In-memory cache of private relay list
-let cachedPrivateRelays: PrivateRelayList | null = null;
+// In-memory cache of private relay list, for one account: the pubkey it
+// was read for is part of it, so switching accounts never hands one
+// account's drafts the other's relays.
+let cachedPrivateRelays: (PrivateRelayList & { pubkey: string }) | null = null;
 
 // ═══════════════════════════════════════════════════════════════
 // PRIVATE RELAY LIST (KIND 10013)
@@ -141,7 +143,11 @@ export async function getPrivateRelays(pubkey: string): Promise<string[]> {
   if (!browser) return DEFAULT_PRIVATE_RELAYS;
 
   // Return cached if fresh (less than 5 minutes old)
-  if (cachedPrivateRelays && Date.now() - cachedPrivateRelays.updatedAt < 5 * 60 * 1000) {
+  if (
+    cachedPrivateRelays &&
+    cachedPrivateRelays.pubkey === pubkey &&
+    Date.now() - cachedPrivateRelays.updatedAt < 5 * 60 * 1000
+  ) {
     return cachedPrivateRelays.relays;
   }
 
@@ -182,7 +188,7 @@ export async function getPrivateRelays(pubkey: string): Promise<string[]> {
           const relays = parsePrivateRelayContent(relayData);
 
           if (relays.length > 0) {
-            cachedPrivateRelays = { relays, updatedAt: Date.now() };
+            cachedPrivateRelays = { pubkey, relays, updatedAt: Date.now() };
             console.log('[NIP-37] Found private relay list:', relays);
             // Encrypted under a legacy key (#897): republish under the
             // session key through the normal guarded path.
@@ -202,7 +208,7 @@ export async function getPrivateRelays(pubkey: string): Promise<string[]> {
       const relayTags = event.tags.filter(t => t[0] === 'relay' && t[1]);
       if (relayTags.length > 0) {
         const relays = relayTags.map(t => t[1]);
-        cachedPrivateRelays = { relays, updatedAt: Date.now() };
+        cachedPrivateRelays = { pubkey, relays, updatedAt: Date.now() };
         console.log('[NIP-37] Found private relays from tags:', relays);
         return relays;
       }
@@ -216,7 +222,7 @@ export async function getPrivateRelays(pubkey: string): Promise<string[]> {
     const outboxRelays = await getOutboxRelays(pubkey);
     if (outboxRelays.length > 0) {
       console.log('[NIP-37] Using NIP-65 outbox relays as fallback:', outboxRelays);
-      cachedPrivateRelays = { relays: outboxRelays, updatedAt: Date.now() };
+      cachedPrivateRelays = { pubkey, relays: outboxRelays, updatedAt: Date.now() };
       return outboxRelays;
     }
   } catch (e) {
@@ -271,7 +277,7 @@ export async function setPrivateRelays(relays: string[]): Promise<boolean> {
     }
 
     // Update cache
-    cachedPrivateRelays = { relays, updatedAt: Date.now() };
+    cachedPrivateRelays = { pubkey, relays, updatedAt: Date.now() };
 
     console.log('[NIP-37] Private relay list published');
     return true;
