@@ -34,6 +34,7 @@ import { timerSettings, loadTimerSettings, saveTimerSettings } from '$lib/timerS
 // route never renders on the server.
 import { applyAvatar, buildSidecarDeps, composerPool, routeGifSearchThroughApp } from './host';
 import { isScrollbarStyling, scopeStylesheet } from './scopeCss';
+import { fetchRemoteImageForMemeify, isRemoteMemeableSlot } from './remoteImage';
 import { MONO_DRAFTS_LIST_KEY } from '$lib/monoComposerStore';
 import {
   contentSum,
@@ -345,6 +346,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       font-size: 11px; font-weight: 600; color: var(--text); text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
     }
     .compose-thumb-alt { gap: 3px; }
+    .compose-thumb-meme.is-loading, .compose-media-meme.is-loading { opacity: 0.65; cursor: progress; }
     .compose-sheet.mono-previewing [data-mono="thumbs"] { display: none; }
     /* A note's Post button stays in reach however long the note grows: the
        footer sticks to the bottom of the dialog, which is what scrolls. It
@@ -1299,6 +1301,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     errEl.textContent = '';
     try {
       await composer.uploadStagedNow(m, me());
+      if (m.url) delete m.sourceUrl;
     } catch (e) {
       errEl.replaceChildren(...SidecarCore.uploadErrorParts(e));
       showToast('error', (e as Error)?.message || 'Could not upload the picture.');
@@ -1311,17 +1314,51 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     refreshPostState();
   }
 
+  // Remote URL slots currently downloading bytes before opening Memeify.
+  const fetchingRemoteMeme = new Set<DraftMedia>();
+
   async function openMemeifyFor(i: number) {
     const m = media[i];
-    if (!m || !SidecarCore.isMemeableSlot(m) || !SidecarMemeify) return;
-    if (SidecarCore.isStagedUploading(m.localId)) return;
+    if (!m || !SidecarMemeify) return;
+    const staged = SidecarCore.isMemeableSlot(m);
+    const remote = !staged && isRemoteMemeableSlot(m);
+    if (!staged && !remote) return;
+    if (staged && SidecarCore.isStagedUploading(m.localId)) return;
+    if (remote && fetchingRemoteMeme.has(m)) return;
     closeAltEditor();
-    const data = await SidecarCore.readStagedMeme(m);
-    if (!data) {
-      showToast('error', 'This picture is no longer saved in this browser. Remove it, or add it again.');
+
+    let openData: Record<string, unknown>;
+    let fetchedRemote: Awaited<ReturnType<typeof fetchRemoteImageForMemeify>> | null = null;
+    if (staged) {
+      const data = await SidecarCore.readStagedMeme(m);
+      if (!data) {
+        showToast('error', 'This picture is no longer saved in this browser. Remove it, or add it again.');
+        renderThumbs();
+        return;
+      }
+      openData = data;
+    } else {
+      fetchingRemoteMeme.add(m);
       renderThumbs();
-      return;
+      try {
+        fetchedRemote = await fetchRemoteImageForMemeify(m.url!);
+      } catch (e) {
+        showToast('error', (e as Error)?.message || 'Could not load this image for editing.');
+        return;
+      } finally {
+        fetchingRemoteMeme.delete(m);
+        renderThumbs();
+      }
+      // Guard against the slot being removed or swapped while downloading.
+      if (media.indexOf(m) < 0) return;
+      openData = {
+        blob: fetchedRemote.blob,
+        mime: fetchedRemote.mime,
+        name: fetchedRemote.name,
+        meme: null
+      };
     }
+
     // Memeify appends div.modal-overlay.meme-overlay directly to document.body.
     // Stamp data-theme="zapcooking" before first paint so zapcooking-theme.css
     // tokens apply inside @scope (.mono-root, .meme-overlay), and suspend the
@@ -1338,18 +1375,65 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     opts.onModalSuspend?.(true);
     try {
       await SidecarMemeify.open({
-        ...data,
+        ...openData,
         onApply: async (rendered: unknown) => {
-          await SidecarCore.saveStagedMeme(m, rendered);
+          if (staged) {
+            await SidecarCore.saveStagedMeme(m, rendered);
+          } else if (fetchedRemote) {
+            // Lazy rehost: only stage/rehost the remote image once the user
+            // actually applies edits. Cancel leaves the original URL untouched.
+            const idx = media.indexOf(m);
+            if (idx < 0) return;
+            const nextSlot = await composer.stageMedia(fetchedRemote.file, me());
+            if (SidecarCore.isStagedSlot(nextSlot)) {
+              await SidecarCore.saveStagedMeme(nextSlot, rendered);
+              if (m.alt) nextSlot.alt = m.alt;
+              nextSlot.sourceUrl = m.url;
+              media[idx] = nextSlot;
+            } else {
+              // IndexedDB unavailable: upload the rendered meme directly so
+              // the edited image (not the unedited original) is what lands.
+              const r = rendered as { blob: Blob; mime?: string; name?: string };
+              const renderedMime = r.mime || r.blob.type || fetchedRemote.mime;
+              const renderedFile = new File([r.blob], r.name || fetchedRemote.name, {
+                type: renderedMime
+              });
+              const info: Record<string, unknown> = {};
+              const uploadedUrl = await composer.uploadMedia(renderedFile, me(), { info });
+              media[idx] = {
+                url: uploadedUrl,
+                isVideo: false,
+                ...info,
+                ...(m.alt ? { alt: m.alt } : {})
+              };
+            }
+          }
           draftSaveSoon();
           paintCount();
           renderThumbs();
+          refreshPostState();
         },
         onReset: async () => {
-          await SidecarCore.clearStagedMeme(m);
+          if (!staged) return;
+          if (m.sourceUrl) {
+            // Reverting a rehosted remote image returns it to its original URL
+            // and frees the local IndexedDB blob so nothing is needlessly re-uploaded.
+            const idx = media.indexOf(m);
+            await SidecarCore.discardStaged([m]);
+            if (idx >= 0) {
+              media[idx] = {
+                url: m.sourceUrl,
+                isVideo: false,
+                ...(m.alt ? { alt: m.alt } : {})
+              };
+            }
+          } else {
+            await SidecarCore.clearStagedMeme(m);
+          }
           draftSaveSoon();
           paintCount();
           renderThumbs();
+          refreshPostState();
         }
       });
     } catch (e) {
@@ -1357,6 +1441,38 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     } finally {
       observer.disconnect();
       opts.onModalSuspend?.(false);
+    }
+  }
+
+  function decorateRemoteMemeRows(container: HTMLElement | null) {
+    if (!container || !SidecarMemeify) return;
+    const rows = container.querySelectorAll<HTMLElement>('.compose-media-row:not(.is-staged)');
+    for (const rowEl of rows) {
+      const urlText = rowEl.querySelector('.compose-media-url')?.textContent || '';
+      const slot = media.find((x) => x && x.url === urlText && isRemoteMemeableSlot(x));
+      if (!slot) continue;
+      const busy = fetchingRemoteMeme.has(slot);
+      let btn = rowEl.querySelector<HTMLButtonElement>('.compose-media-meme');
+      if (!btn) {
+        const copyBtn = rowEl.querySelector('.compose-media-copy');
+        btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'compose-media-meme';
+        btn.title = 'Memeify';
+        btn.setAttribute('aria-label', 'Memeify');
+        btn.append(SidecarCore.icon('type'));
+        btn.addEventListener('click', () => {
+          if (btn!.disabled) return;
+          const idx = media.findIndex((x) => x && x.url === urlText && isRemoteMemeableSlot(x));
+          if (idx >= 0) void openMemeifyFor(idx);
+        });
+        if (copyBtn) copyBtn.before(btn);
+        else rowEl.append(btn);
+      }
+      btn.classList.toggle('is-loading', busy);
+      btn.disabled = busy;
+      if (busy) btn.setAttribute('aria-busy', 'true');
+      else btn.removeAttribute('aria-busy');
     }
   }
 
@@ -1379,6 +1495,10 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       refreshPostState();
     }
   });
+  const syncMediaDrawer = () => {
+    mediaDrawer.sync();
+    decorateRemoteMemeRows(mediaDrawer.drawer);
+  };
   thumbsEl.after(mediaDrawer.wrap);
 
   function closeAltEditor(flush = true) {
@@ -1572,13 +1692,19 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       alt.addEventListener('click', () => openAltEditor(i));
       cell.append(alt);
 
-      if (SidecarCore.isMemeableSlot(m) && SidecarMemeify) {
+      if ((SidecarCore.isMemeableSlot(m) || isRemoteMemeableSlot(m)) && SidecarMemeify) {
+        const busy = fetchingRemoteMeme.has(m);
         const memeLabel = m.memed ? 'Edit meme text' : 'Memeify';
         const memeBtn = document.createElement('button');
         memeBtn.type = 'button';
-        memeBtn.className = 'compose-thumb-meme' + (m.memed ? ' has-meme' : '');
-        memeBtn.title = memeLabel;
+        memeBtn.className =
+          'compose-thumb-meme' + (m.memed ? ' has-meme' : '') + (busy ? ' is-loading' : '');
+        memeBtn.title = busy ? 'Loading image…' : memeLabel;
         memeBtn.setAttribute('aria-label', memeLabel);
+        if (busy) {
+          memeBtn.disabled = true;
+          memeBtn.setAttribute('aria-busy', 'true');
+        }
         const sep = document.createElement('span');
         sep.className = 'compose-thumb-meme-sep';
         sep.setAttribute('aria-hidden', 'true');
@@ -1607,9 +1733,12 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         paintCount();
       }));
       thumbsEl.appendChild(cell);
-      if (picturesGroup && i === lastPicture) thumbsEl.append(picturesGroup.list);
+      if (picturesGroup && i === lastPicture) {
+        decorateRemoteMemeRows(picturesGroup.list);
+        thumbsEl.append(picturesGroup.list);
+      }
     });
-    mediaDrawer.sync();
+    syncMediaDrawer();
     // The open row follows the drawer it belongs under, but is only moved when
     // it is out of place: moving a node blurs it, and the autosave repaints the
     // strip mid-sentence.
@@ -1797,6 +1926,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     let ok = true;
     try {
       await composer.finalizeMedia(media, me());
+      for (const m of media) if (m && m.url) delete m.sourceUrl;
     } catch (e) {
       ok = false;
       const err = e as { uploadFailed?: boolean; stagedMissing?: boolean; message?: string };
@@ -2141,7 +2271,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       draftSaveSoon();
       refreshPostState();
       paintCount();
-      mediaDrawer.sync();
+      syncMediaDrawer();
     },
     onAttachUrl: (url: string) => {
       SidecarCore.removeUrlFromEditor(editorApi.editor, url);

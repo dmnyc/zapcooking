@@ -49,6 +49,7 @@ export type DraftKind = 'note' | 'poll';
 export interface DraftMedia {
   url?: string;
   localId?: string;
+  sourceUrl?: string;
   name?: string;
   mime?: string;
   size?: number;
