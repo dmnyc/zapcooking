@@ -775,7 +775,14 @@
       <h1 class="text-2xl font-bold">Notifications</h1>
     </div>
 
-    {#if !$userPublickey}
+    {#if !browser}
+      <!-- The server can't see the login (it lives in localStorage), so it renders a neutral
+           loading state instead of the signed-out card, which would flash on every refresh. -->
+      <div class="flex flex-col items-center text-center py-12 text-caption">
+        <BellIcon size={48} weight="regular" aria-hidden="true" />
+        <p class="mt-4 text-lg">Loading notifications…</p>
+      </div>
+    {:else if !$userPublickey}
       <div
         class="flex flex-col items-center justify-center py-16 px-4 rounded-xl text-center"
         style="background-color: var(--color-bg-secondary); border: 1px solid var(--color-input-border);"
