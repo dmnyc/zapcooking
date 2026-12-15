@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import AtIcon from 'phosphor-svelte/lib/At';
   import ChartLineIcon from 'phosphor-svelte/lib/ChartLine';
   import ChatCircleIcon from 'phosphor-svelte/lib/ChatCircle';
   import HeartIcon from 'phosphor-svelte/lib/Heart';
@@ -7,6 +8,7 @@
   import { ndk, userPublickey } from '$lib/nostr';
   import type { Notification } from '$lib/notificationStore';
   import {
+    FETCH_SERIES_OF,
     VIEW_H,
     VIEW_W,
     buildChartSeries,
@@ -32,22 +34,29 @@
   import { ensureActivityHistory7d, type ActivityHorizon } from '$lib/notificationActivityHistory';
   import { activityChartPrefs } from '$lib/notificationActivityPrefs';
 
-  // One color per series: the zap, reply and reaction colors the rows below already use.
-  const COLORS = { notes: '#3b82f6', reactions: '#ef4444', zaps: '#f59e0b' } as const;
-  const GLYPHS = {
-    notes: ChatCircleIcon,
-    reactions: HeartIcon,
-    zaps: LightningIcon
-  } as const;
-  // The count's noun on each tab: All aggregates, the others count what their tab is named for.
-  const NOUNS: Record<ActivityChartMode, Record<string, string>> = {
-    all: { notes: 'note', reactions: 'reaction', zaps: 'zap' },
-    zaps: { zaps: 'zap' },
-    replies: { notes: 'reply' },
-    mentions: { notes: 'note' }
+  // One color and glyph per line: the icon and color each kind of row below already uses.
+  const COLORS: Record<ActivitySeriesKey, string> = {
+    zaps: '#f59e0b',
+    replies: '#3b82f6',
+    mentions: '#a855f7',
+    reactions: '#ef4444'
   };
-  // Reactions, then notes, then zaps: the scarcest stays visible on top.
-  const DRAW_ORDER: readonly ActivitySeriesKey[] = ['reactions', 'notes', 'zaps'];
+  const GLYPHS = {
+    zaps: LightningIcon,
+    replies: ChatCircleIcon,
+    mentions: AtIcon,
+    reactions: HeartIcon
+  } as const;
+  // The count's noun on each tab. The Mentions tab lists replies too, so it counts notes.
+  const NOUNS: Record<ActivityChartMode, Record<string, string>> = {
+    all: { zaps: 'zap', replies: 'reply', mentions: 'mention', reactions: 'reaction' },
+    zaps: { zaps: 'zap' },
+    replies: { replies: 'reply' },
+    mentions: { mentions: 'note' },
+    reactions: { reactions: 'reaction' }
+  };
+  // The usual busiest first, so the scarcest (zaps) stays visible on top.
+  const DRAW_ORDER: readonly ActivitySeriesKey[] = ['reactions', 'replies', 'mentions', 'zaps'];
 
   /** Everything the charts may count: the notifications their lists show, none muted or spam. */
   export let notifications: Notification[];
@@ -55,8 +64,6 @@
   export let mode: ActivityChartMode;
   /** Where each series' week stops being complete; a count before it is "at least". */
   export let horizon: ActivityHorizon = {};
-  /** The plot's height in pixels: Sidecar's 92 above the list, taller in the right rail. */
-  export let height: number = VIEW_H;
 
   interface SeriesModel {
     series: ActivitySeries;
@@ -106,22 +113,21 @@
     marks: ActivityHorizon,
     at: number,
     period: ActivityPeriod,
-    width: number,
-    tall: number
+    width: number
   ): ChartModel {
     const series = buildChartSeries(items, tab, period, at);
     const keys = chartSeriesKeys(tab);
     let maxCount = 0;
     for (const key of keys) maxCount = Math.max(maxCount, series[key]!.maxCount);
     const { yMax, ticks } = computeYTicks(maxCount);
-    const layout = chartLayout(yMax, width, tall);
+    const layout = chartLayout(yMax, width);
     const byKey: ChartModel['byKey'] = {};
     let empty = true;
     for (const key of keys) {
       const s = series[key]!;
       if (s.totalCount > 0) empty = false;
       const points = plotPoints(s, layout, yMax);
-      const firstFull = firstFullBucket(s, marks[key] ?? 0);
+      const firstFull = firstFullBucket(s, marks[FETCH_SERIES_OF[key]] ?? 0);
       const drawn = points.slice(firstFull);
       byKey[key] = {
         series: s,
@@ -148,7 +154,7 @@
       const bucket = hoverIdx != null ? s.buckets[hoverIdx] : null;
       const fromSec = bucket ? bucket.startSec : s.buckets[0].startSec;
       const n = bucket ? bucket.count : s.totalCount;
-      const plus = isAtLeast(horizon[key], fromSec);
+      const plus = isAtLeast(horizon[FETCH_SERIES_OF[key]], fromSec);
       const spoken = spokenCount(key, n, plus);
       // In the legend the glyphs are the labels, so the count stands alone.
       counts[key] = { text: tab === 'all' ? (plus ? `${n}+` : `${n}`) : spoken, spoken };
@@ -178,7 +184,7 @@
   $: open = $activityChartPrefs.open;
   // Drawn one unit to a pixel, so the axis text and lines keep their size on a wide card.
   let svgWidth = VIEW_W;
-  $: model = buildModel(notifications, mode, horizon, nowSec, period, svgWidth, height);
+  $: model = buildModel(notifications, mode, horizon, nowSec, period, svgWidth);
   $: lead = model.byKey[model.keys[0]]!;
   $: view = summarize(model, mode, period);
   // The week's history feeds every tab's chart; one fetch, gated by its own TTL.
@@ -301,7 +307,7 @@
 
         <svg
           class="activity-chart-svg"
-          viewBox="0 0 {model.layout.viewW} {model.layout.viewH}"
+          viewBox="0 0 {model.layout.viewW} {VIEW_H}"
           role="img"
           aria-label={view.label}
           bind:this={svgEl}
@@ -381,7 +387,7 @@
             <text
               class="activity-axis-label activity-x-label"
               x={pt.x}
-              y={model.layout.viewH - 4}
+              y={VIEW_H - 4}
               text-anchor={idx === 0 ? 'start' : idx === last ? 'end' : 'middle'}>{pt.label}</text
             >
           {/each}

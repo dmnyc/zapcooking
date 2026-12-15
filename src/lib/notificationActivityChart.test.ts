@@ -7,6 +7,7 @@ import {
   chartHorizon,
   chartLayout,
   chartSeriesKeys,
+  FETCH_SERIES_OF,
   MIN_VIEW_W,
   chartSeriesOf,
   chartTitle,
@@ -235,31 +236,45 @@ describe('what each tab charts', () => {
       all: 'Activity',
       zaps: 'Zap activity',
       replies: 'Reply activity',
-      mentions: 'Note activity'
+      mentions: 'Note activity',
+      reactions: 'Reaction activity'
     };
     for (const mode of Object.keys(titles) as ActivityChartMode[])
       expect(chartTitle(mode)).toBe(titles[mode]);
   });
 
   it('series membership follows the tab', () => {
-    // The legend reads in the tabs' order: Zaps, then Replies/Mentions, then reactions.
-    expect(chartSeriesKeys('all')).toEqual(['zaps', 'notes', 'reactions']);
-    expect([...ACTIVITY_SERIES]).toEqual(['zaps', 'notes', 'reactions']);
-    expect(chartSeriesOf('all', 'comment')).toBe('notes');
-    expect(chartSeriesOf('all', 'mention')).toBe('notes');
+    // One line per tab, in the tabs' order.
+    const lines = ['zaps', 'replies', 'mentions', 'reactions'];
+    expect(chartSeriesKeys('all')).toEqual(lines);
+    expect([...ACTIVITY_SERIES]).toEqual(lines);
+    // In All each kind of row has one line: replies and mentions apart.
+    expect(chartSeriesOf('all', 'comment')).toBe('replies');
+    expect(chartSeriesOf('all', 'mention')).toBe('mentions');
     expect(chartSeriesOf('all', 'reaction')).toBe('reactions');
     expect(chartSeriesOf('all', 'repost')).toBe('reactions');
     expect(chartSeriesOf('all', 'zap')).toBe('zaps');
-    expect(chartSeriesKeys('replies')).toEqual(['notes']);
-    expect(chartSeriesOf('replies', 'comment')).toBe('notes');
+    expect(chartSeriesKeys('replies')).toEqual(['replies']);
+    expect(chartSeriesOf('replies', 'comment')).toBe('replies');
     expect(chartSeriesOf('replies', 'mention')).toBeNull();
-    expect(chartSeriesOf('mentions', 'mention')).toBe('notes');
-    expect(chartSeriesOf('mentions', 'comment')).toBe('notes');
+    // The Mentions tab lists replies too, so its line counts them.
+    expect(chartSeriesOf('mentions', 'mention')).toBe('mentions');
+    expect(chartSeriesOf('mentions', 'comment')).toBe('mentions');
+    expect(chartSeriesOf('reactions', 'reaction')).toBe('reactions');
+    expect(chartSeriesOf('reactions', 'repost')).toBe('reactions');
+    expect(chartSeriesOf('reactions', 'comment')).toBeNull();
     expect(chartSeriesOf('zaps', 'zap')).toBe('zaps');
     expect(chartSeriesOf('zaps', 'comment')).toBeNull();
+    // Replies and mentions share the notes filter's relay cap.
+    expect(FETCH_SERIES_OF).toEqual({
+      zaps: 'zaps',
+      replies: 'notes',
+      mentions: 'notes',
+      reactions: 'reactions'
+    });
   });
 
-  it('a week of replies, reactions and zaps, counted per tab', () => {
+  it('a week of zaps, replies, mentions and reactions, counted per tab', () => {
     const n = (id: string, createdAt: number, type: Notification['type'], amount?: number) => ({
       ...note(id, createdAt, type),
       ...(amount !== undefined ? { amount } : {})
@@ -276,6 +291,10 @@ describe('what each tab charts', () => {
       ),
       n('repost', localSec(2026, 11, 9, 11, 5), 'repost'),
       n('x-old', localSec(2026, 11, 4, 12), 'reaction'),
+      // Three mentions today.
+      ...Array.from({ length: 3 }, (_, i) =>
+        n(`m${i}`, localSec(2026, 11, 9, 9) + i * 60, 'mention')
+      ),
       // Two zaps today.
       n('z0', localSec(2026, 11, 9, 12), 'zap', 210),
       n('z1', localSec(2026, 11, 9, 12, 5), 'zap', 1000)
@@ -283,22 +302,31 @@ describe('what each tab charts', () => {
 
     const day = buildChartSeries(items, 'all', '24h', NOW);
     expect(Object.fromEntries(Object.entries(day).map(([k, s]) => [k, s!.totalCount]))).toEqual({
-      notes: 30,
-      reactions: 5,
-      zaps: 2
+      zaps: 2,
+      replies: 30,
+      mentions: 3,
+      reactions: 5
     });
     expect(day.zaps!.totalSats).toBe(1210);
 
     const week = buildChartSeries(items, 'all', '7d', NOW);
     expect(Object.fromEntries(Object.entries(week).map(([k, s]) => [k, s!.totalCount]))).toEqual({
-      notes: 31,
-      reactions: 6,
-      zaps: 2
+      zaps: 2,
+      replies: 31,
+      mentions: 3,
+      reactions: 6
     });
 
     const replies = buildChartSeries(items, 'replies', '7d', NOW);
-    expect(Object.keys(replies)).toEqual(['notes']);
-    expect(replies.notes!.totalCount).toBe(31);
+    expect(Object.keys(replies)).toEqual(['replies']);
+    expect(replies.replies!.totalCount).toBe(31);
+
+    // Mentions tab: its list holds mentions and replies, and so does its count.
+    const mentions = buildChartSeries(items, 'mentions', '7d', NOW);
+    expect(mentions.mentions!.totalCount).toBe(34);
+
+    const reactions = buildChartSeries(items, 'reactions', '7d', NOW);
+    expect(reactions.reactions!.totalCount).toBe(6);
 
     const zaps = buildChartSeries(items, 'zaps', '24h', NOW);
     expect(zaps.zaps!.totalCount).toBe(2);

@@ -8,14 +8,33 @@ import type { Notification } from './notificationStore';
 
 export type ActivityPeriod = '24h' | '7d';
 
-export type ActivitySeriesKey = 'notes' | 'reactions' | 'zaps';
+/** A chart line: one per tab after All. */
+export type ActivitySeriesKey = 'zaps' | 'replies' | 'mentions' | 'reactions';
 
-/** A chart's lines, in the order its legend lists them: the tabs' order (Zaps, then
- *  Replies and Mentions), with reactions, which have no tab, last. */
-export const ACTIVITY_SERIES: readonly ActivitySeriesKey[] = ['zaps', 'notes', 'reactions'];
+/** A chart's lines, in the order its legend lists them: the tabs' order. */
+export const ACTIVITY_SERIES: readonly ActivitySeriesKey[] = [
+  'zaps',
+  'replies',
+  'mentions',
+  'reactions'
+];
+
+/**
+ * What the week's history asks the relays for: one filter per fetch series. Replies and
+ * mentions are both notes (kinds 1 and 1111), so they share one filter, and its relay cap.
+ */
+export type ActivityFetchSeries = 'zaps' | 'notes' | 'reactions';
+
+/** The fetch series whose cap a chart line inherits. */
+export const FETCH_SERIES_OF: Record<ActivitySeriesKey, ActivityFetchSeries> = {
+  zaps: 'zaps',
+  replies: 'notes',
+  mentions: 'notes',
+  reactions: 'reactions'
+};
 
 /** The tab the chart is drawn for: the tab's own notification types, nothing else. */
-export type ActivityChartMode = 'all' | 'zaps' | 'replies' | 'mentions';
+export type ActivityChartMode = 'all' | 'zaps' | 'replies' | 'mentions' | 'reactions';
 
 const MODES: Record<
   ActivityChartMode,
@@ -25,13 +44,18 @@ const MODES: Record<
     title: 'Activity',
     series: [
       ['zaps', ['zap']],
-      ['notes', ['comment', 'mention']],
+      ['replies', ['comment']],
+      ['mentions', ['mention']],
       ['reactions', ['reaction', 'repost']]
     ]
   },
   zaps: { title: 'Zap activity', series: [['zaps', ['zap']]] },
-  replies: { title: 'Reply activity', series: [['notes', ['comment']]] },
-  mentions: { title: 'Note activity', series: [['notes', ['mention', 'comment']]] }
+  replies: { title: 'Reply activity', series: [['replies', ['comment']]] },
+  // The Mentions tab lists replies too, so its chart counts them; in All the @ line is
+  // mentions alone, beside the replies line.
+  mentions: { title: 'Note activity', series: [['mentions', ['mention', 'comment']]] },
+  // A repost is filed with reactions, as Sidecar files it.
+  reactions: { title: 'Reaction activity', series: [['reactions', ['reaction', 'repost']]] }
 };
 
 export function isActivityChartMode(mode: unknown): mode is ActivityChartMode {
@@ -106,40 +130,32 @@ export const VIEW_H = 92;
 const PAD_TOP = 10;
 const PAD_BOTTOM = 20;
 const PAD_RIGHT = 10;
+const PLOT_H = VIEW_H - PAD_TOP - PAD_BOTTOM;
+const BASELINE_Y = PAD_TOP + PLOT_H;
 const HOUR_MS = 3600 * 1000;
 
 /** The narrowest the chart is laid out at; narrower, it scales down. */
 export const MIN_VIEW_W = 280;
 
-/** The shortest drawing that still leaves a plot between the labels. */
-export const MIN_VIEW_H = 60;
-
 /**
  * @param viewW the drawing's width in user units. The web card passes its rendered width so
  * one unit is one pixel and labels and strokes keep their size however wide the card is;
  * the default is Sidecar's 360.
- * @param viewH the drawing's height; the default is Sidecar's 92. The right rail draws taller.
  */
-export function chartLayout(
-  yMax: number,
-  viewW: number = VIEW_W,
-  viewH: number = VIEW_H
-): ChartLayout {
+export function chartLayout(yMax: number, viewW: number = VIEW_W): ChartLayout {
   const w = Number.isFinite(viewW) ? Math.max(MIN_VIEW_W, Math.round(viewW)) : VIEW_W;
-  const h = Number.isFinite(viewH) ? Math.max(MIN_VIEW_H, Math.round(viewH)) : VIEW_H;
-  const plotH = h - PAD_TOP - PAD_BOTTOM;
   const padLeft = yMax >= 100 ? 30 : 24;
   const plotW = w - padLeft - PAD_RIGHT;
   return {
     viewW: w,
-    viewH: h,
+    viewH: VIEW_H,
     padLeft,
     padRight: PAD_RIGHT,
     padTop: PAD_TOP,
     padBottom: PAD_BOTTOM,
     plotW,
-    plotH,
-    baselineY: PAD_TOP + plotH
+    plotH: PLOT_H,
+    baselineY: BASELINE_Y
   };
 }
 
@@ -289,7 +305,12 @@ export function buildChartSeries(
   period: ActivityPeriod,
   nowSec: number
 ): Partial<Record<ActivitySeriesKey, ActivitySeries>> {
-  const events: Record<ActivitySeriesKey, ActivityEvent[]> = { notes: [], reactions: [], zaps: [] };
+  const events: Record<ActivitySeriesKey, ActivityEvent[]> = {
+    zaps: [],
+    replies: [],
+    mentions: [],
+    reactions: []
+  };
   for (const n of notifications) {
     const key = chartSeriesOf(mode, n.type);
     if (!key) continue;
@@ -306,7 +327,7 @@ export function buildChartSeries(
 }
 
 export interface ActivitySeriesMark {
-  series: ActivitySeriesKey;
+  series: ActivityFetchSeries;
   at: number;
 }
 
@@ -324,10 +345,10 @@ export function chartHorizon(
   perRelay: Iterable<Set<string>>,
   seen: ReadonlyMap<string, ActivitySeriesMark>,
   limit: number
-): Partial<Record<ActivitySeriesKey, number>> {
-  const out: Partial<Record<ActivitySeriesKey, number>> = {};
+): Partial<Record<ActivityFetchSeries, number>> {
+  const out: Partial<Record<ActivityFetchSeries, number>> = {};
   for (const ids of perRelay) {
-    const bySeries = new Map<ActivitySeriesKey, { n: number; oldest: number }>();
+    const bySeries = new Map<ActivityFetchSeries, { n: number; oldest: number }>();
     for (const id of ids) {
       const e = seen.get(id);
       if (!e) continue;

@@ -32,7 +32,7 @@ An activity chart card above the notification list, drawn for the tab the user i
   - Single-series tabs: a glyph in the series color, the count ("31 notes"); on the zaps
     chart also " · 2.1k sats".
   - All: a glyph and a count per series, in the app's tab order: the series whose tab
-    comes first leads, and a series with no tab goes last (web: zaps, notes, reactions).
+    comes first leads (web: zaps, replies, mentions, reactions, one line per tab).
     Sidecar's bell uses notes, reactions, zaps. The colored glyphs are the legend.
   - Range label: "Last 24h" or "Last 7 days". While a bucket is scrubbed it reads that
     bucket's range instead ("2 PM – 3 PM", "Mon, Dec 8").
@@ -97,8 +97,8 @@ These rules are the deliverable. Each follows Sidecar, and each has a reason.
 | Series | Web (`/notifications` tabs) | Android and iOS (summary-bar filters) |
 |---|---|---|
 | All | **All** tab: "Activity", three lines | no single filter isolated: "Activity", three lines |
-| notes | **Replies**: "Reply activity" (comments only). **Mentions**: "Note activity" (mentions + comments) | **Replies**: "Reply activity". **Mentions**: "Mention activity" (mentions + quotes) |
-| reactions | no tab of its own; a line in All only | **Reactions**: "Reaction activity". **Reposts**: "Repost activity" |
+| notes | **Replies**: "Reply activity" (comments only). **Mentions**: "Note activity" (mentions + comments, as its list shows). In All, notes are drawn as two lines, replies (blue 💬) and mentions alone (purple @) | **Replies**: "Reply activity". **Mentions**: "Mention activity" (mentions + quotes) |
+| reactions | **Reactions** tab (added with this port; lists reactions + reposts): "Reaction activity" | **Reactions**: "Reaction activity". **Reposts**: "Repost activity" |
 | zaps | **Zaps**: "Zap activity", count and sats | **Zaps**: "Zap activity", count and sats |
 | none | — | **Votes** or **DMs** isolated: those types have no series, so the card is not drawn |
 
@@ -163,8 +163,13 @@ Branch `feat/notification-activity-charts`, from `upstream/main`.
 | `src/lib/notificationActivityPrefs.ts` | Period and open in `localStorage` (`zc_notification_activity_chart`) |
 | `src/lib/notificationStore.ts` | `visibleFrom` extracted from `visibleNotifications`; `parseNotification` and `buildSubscriptionRelaySet` exported |
 | `src/components/notifications/ActivityChart.svelte` | The card |
-| `src/routes/notifications/+page.svelte` | List left-aligned like the Community feed; the card in a `RightRail wide` from 1440px, above the list below that (one instance either way), 160px tall there and lined up with the list's first heading and row; pull-to-refresh forces the backfill |
+| `src/routes/notifications/+page.svelte` | List left-aligned like the Community feed instead of centered; card mounted between the tabs and the list (a right-rail placement on wide screens was tried and dropped); pull-to-refresh forces the backfill |
 | `src/lib/notificationActivity{Chart,History}.test.ts` | The test matrix |
+
+Web draws one line per tab: All shows zaps, replies, mentions and reactions in the tabs'
+order, colored like the rows (gold ⚡, blue 💬, purple @, red ❤️). Replies and mentions share
+the notes filter, so they share its relay cap (`FETCH_SERIES_OF`). The page gained a
+Reactions tab (reactions + reposts) so every line has a tab.
 
 Differences from the plan below: the modules sit flat in `src/lib/` beside
 `notificationStore.ts` instead of under `src/lib/notifications/`, and the plot uses
@@ -311,7 +316,8 @@ Run the code; a test that only reads source text is not verification.
 
 - **Web bell dropdown.** `NotificationBell.svelte` has its own tabs and no chart. The card
   takes items and a mode as props, so it can be added there later.
-- **Web has no Reactions or Reposts tab.** The reactions series appears in All only.
+- **Web Reactions tab includes reposts.** Web has no Reposts tab, so reposts list and count
+  with reactions, as Sidecar files them.
 - **Votes and DMs** (native) have no series and no backfill route; their filters show no card.
 - **Acceptance checks that depend on a cache.** Android rejects a reaction or zap whose
   referenced note is neither cached nor in the own-note id set; the chart inherits that, as
