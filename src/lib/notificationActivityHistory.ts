@@ -30,7 +30,7 @@ import {
 import { isHellthread } from './notificationUtils';
 import {
   chartHorizon,
-  type ActivitySeriesKey,
+  type ActivityFetchSeries,
   type ActivitySeriesMark
 } from './notificationActivityChart';
 
@@ -41,14 +41,14 @@ export const ACTIVITY_HISTORY_LIMIT = 500;
 const ACTIVITY_FETCH_MAX_MS = 6000;
 const NIP22_COMMENT = 1111 as NDKKind;
 
-const SERIES_KINDS: Record<ActivitySeriesKey, number[]> = {
+const SERIES_KINDS: Record<ActivityFetchSeries, number[]> = {
   zaps: [NDKKind.Zap],
   notes: [NDKKind.Text, NIP22_COMMENT],
   reactions: [NDKKind.Reaction, NDKKind.Repost, NDKKind.GenericRepost]
 };
 
-function seriesOfKind(kind: number): ActivitySeriesKey | null {
-  for (const series of Object.keys(SERIES_KINDS) as ActivitySeriesKey[]) {
+function seriesOfKind(kind: number): ActivityFetchSeries | null {
+  for (const series of Object.keys(SERIES_KINDS) as ActivityFetchSeries[]) {
     if (SERIES_KINDS[series].includes(kind)) return series;
   }
   return null;
@@ -66,7 +66,7 @@ function buildActivityFilters(pubkey: string, since: number): NDKFilter[] {
   ];
 }
 
-export type ActivityHorizon = Partial<Record<ActivitySeriesKey, number>>;
+export type ActivityHorizon = Partial<Record<ActivityFetchSeries, number>>;
 
 export interface ActivityHistory {
   pubkey: string;

@@ -22,7 +22,6 @@
   import AvatarStack from '../../components/notifications/AvatarStack.svelte';
   import NotifText from '../../components/notifications/NotifText.svelte';
   import ActivityChart from '../../components/notifications/ActivityChart.svelte';
-  import RightRail from '../../components/RightRail.svelte';
   import CustomName from '../../components/CustomName.svelte';
   import { userPublickey, ndk } from '$lib/nostr';
   import { onMount } from 'svelte';
@@ -65,7 +64,7 @@
   let noMoreNotifications = false;
   let oldestFetchedTimestamp: number | null = null;
 
-  type TabType = 'all' | 'zaps' | 'replies' | 'mentions';
+  type TabType = 'all' | 'zaps' | 'replies' | 'mentions' | 'reactions';
   type ContextPreview = {
     kind: number;
     pubkey: string;
@@ -172,7 +171,8 @@
     { id: 'all', label: 'All', icon: BellIcon },
     { id: 'zaps', label: 'Zaps', icon: LightningIcon },
     { id: 'replies', label: 'Replies', icon: ChatCircleIcon },
-    { id: 'mentions', label: 'Mentions', icon: AtIcon }
+    { id: 'mentions', label: 'Mentions', icon: AtIcon },
+    { id: 'reactions', label: 'Reactions', icon: HeartIcon }
   ];
 
   // visibleNotifications already excludes muted users (handled in notificationStore)
@@ -184,6 +184,8 @@
     if (activeTab === 'zaps') return n.type === 'zap';
     if (activeTab === 'replies') return n.type === 'comment';
     if (activeTab === 'mentions') return n.type === 'mention' || n.type === 'comment';
+    // Reposts sit with reactions, as the activity chart files them.
+    if (activeTab === 'reactions') return n.type === 'reaction' || n.type === 'repost';
     return true;
   });
 
@@ -192,20 +194,6 @@
   $: chartItems = $chartNotifications.filter((n) => {
     const refId = getReferencedEventId(n);
     return !(refId && hellthreadEventIds.has(refId));
-  });
-
-  // From 1440px the chart moves into the right rail beside the list (RightRail `wide`
-  // appears at the same width); below that it sits above the list. One card either way.
-  const RAIL_QUERY = '(min-width: 1440px)';
-  let chartInRail = false;
-  // In the rail the card has the height to spare that it lacks above the list.
-  const RAIL_CHART_HEIGHT = 160;
-  onMount(() => {
-    const mq = window.matchMedia(RAIL_QUERY);
-    const sync = () => (chartInRail = mq.matches);
-    sync();
-    mq.addEventListener('change', sync);
-    return () => mq.removeEventListener('change', sync);
   });
 
   // Build display items (grouped reactions / small zaps) from filtered notifications
@@ -767,9 +755,7 @@
 </svelte:head>
 
 <PullToRefresh bind:this={pullToRefreshEl} on:refresh={handleRefresh}>
-  <!-- The list column, left-aligned like the Community feed, and from 1440px the
-       activity chart in the right rail beside it. -->
-  <div class="notif-columns">
+  <!-- The list column, left-aligned like the Community feed. -->
   <div class="max-w-2xl w-full min-w-0 px-4 py-8">
     <div class="flex items-center justify-between mb-6">
       <h1 class="text-2xl font-bold">Notifications</h1>
@@ -835,13 +821,11 @@
       </div>
 
       <!-- Activity chart: one card, drawn for the tab you are on -->
-      {#if !chartInRail}
-        <ActivityChart
-          notifications={chartItems}
-          mode={activeTab}
-          horizon={$activityHistory?.horizon ?? {}}
-        />
-      {/if}
+      <ActivityChart
+        notifications={chartItems}
+        mode={activeTab}
+        horizon={$activityHistory?.horizon ?? {}}
+      />
 
       {#if $visibleNotifications.length === 0 && $notificationsLoading}
       <div class="flex flex-col items-center text-center py-12 text-caption">
@@ -1014,37 +998,9 @@
     {/if}
     {/if}
   </div>
-  {#if chartInRail && $userPublickey}
-    <RightRail wide>
-      <div class="notif-rail-chart">
-        <ActivityChart
-          notifications={chartItems}
-          mode={activeTab}
-          horizon={$activityHistory?.horizon ?? {}}
-          height={RAIL_CHART_HEIGHT}
-        />
-      </div>
-    </RightRail>
-  {/if}
-  </div>
 </PullToRefresh>
 
 <style>
-  /* The rail stretches to the list's height so its card can stick (RightRail `wide`). */
-  .notif-columns {
-    display: flex;
-    gap: 2rem;
-  }
-  /* Line the rail up with the list: its ACTIVITY label level with the first date heading
-     ("Today"), the card's top edge level with the first row. The offset sits on the rail
-     itself, outside the sticky column, so the card pins near the top once scrolled. It is
-     the title and tabs above the list, which are the same on every tab. */
-  .notif-columns > :global(.right-rail) {
-    padding-top: 8.125rem;
-  }
-  .notif-rail-chart :global(.activity-chart-slot.open) {
-    margin-top: 0.25rem;
-  }
   .scrollbar-hide {
     -ms-overflow-style: none;
     scrollbar-width: none;
