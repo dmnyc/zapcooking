@@ -1,5 +1,9 @@
-// Vendored verbatim from upstream composer core at 2f8466cc (do not hand-edit; sync from upstream):
-// composer-core.js, memeify.js, sidecar-styles.css.
+// Vendored verbatim from upstream composer core at d8bae890 (do not hand-edit; sync from upstream):
+// composer-core.js, sidecar-styles.css.
 //
-// meme-fonts.css: @font-face declarations for the 17 local Memeify typefaces in static/fonts/meme/.
+// memeify.js: synced from upstream cc68e1b6 (before Sidecar's sepia Colorizer #837),
+// tailored for Zap Cooking with a curated 11-font set and a photo Adjust tab
+// (brightness, contrast, saturation, warmth, vignette).
+//
+// meme-fonts.css: @font-face declarations for the 11 local Memeify typefaces in static/fonts/meme/.
 // emoji-data.js: generated emoji table (self.SidecarEmoji), unchanged from cf29ba5f.

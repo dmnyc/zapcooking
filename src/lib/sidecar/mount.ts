@@ -648,6 +648,43 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       margin: 2px -20px -20px;
       padding: 10px 20px 20px;
     }
+    :scope.meme-overlay .meme-adjust-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px 14px;
+    }
+    :scope.meme-overlay .meme-adjust-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-2);
+    }
+    :scope.meme-overlay .meme-adjust-label {
+      min-width: 66px;
+      font-weight: 500;
+      user-select: none;
+      cursor: pointer;
+    }
+    :scope.meme-overlay .meme-adjust-slider {
+      flex: 1 1 auto;
+      min-width: 60px;
+      margin: 0;
+      accent-color: var(--lav);
+      cursor: pointer;
+    }
+    :scope.meme-overlay .meme-adjust-slider:disabled { opacity: 0.4; cursor: not-allowed; }
+    :scope.meme-overlay .meme-adjust-val {
+      min-width: 30px;
+      text-align: end;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+    @media (max-width: 520px) {
+      :scope.meme-overlay .meme-adjust-grid { grid-template-columns: 1fr; gap: 6px; }
+    }
     @media (max-width: 520px) {
       :scope.meme-overlay .modal.meme-modal { padding: 14px; gap: 10px; }
       :scope.meme-overlay .meme-modal .meme-foot {

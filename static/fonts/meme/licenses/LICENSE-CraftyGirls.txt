@@ -1,26 +1,3 @@
-Special Elite — provenance record (Apache License 2.0, NOT SIL OFL)
-
-Author:    Brian J. Bonislawsky DBA Astigmatic (AOETI), version 1.001
-Copyright: Copyright (c) 2010 by Brian J. Bonislawsky DBA Astigmatic (AOETI).
-           All rights reserved. Available under the Apache 2.0 licence.
-Source:    https://github.com/google/fonts/tree/main/apache/specialelite
-           (SpecialElite-Regular.ttf, byte-exact)
-Added:     2026-08-27, for the Par Avion theme's display type
-
-Notes kept on the record:
-
-- The face is redistributed unmodified and unrenamed — the whole original from
-  google/fonts rather than the smaller latin subset fonts.gstatic.com serves,
-  per the same practice as Rowdies and Nixie Gothic.
-- Apache-2.0 is the second non-OFL license in fonts/ (Impressed Metal, freeware,
-  is the other). Section 4 of the license requires the notice below travel with
-  the work, which is what this file is; NOTICE in the repository root carries the
-  matching attribution entry.
-
-The full license text as it ships upstream follows.
-
--------------------------------------------------------------------------------
-
 
                                  Apache License
                            Version 2.0, January 2004

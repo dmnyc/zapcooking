@@ -19,6 +19,13 @@
   const MIN_WIDTH = 0.2;
   const MAX_WIDTH = 0.96;
   const SIZE_STEP = 0.014;
+  const MIN_BOX_X = 0.06;
+  const MAX_BOX_X = 0.94;
+  const MIN_BOX_Y = 0.06;
+  // Allow y all the way to the bottom edge; measureBoxLayout clamps the pixel center using
+  // bottomOverhang so built-in vertical box padding + descender slack can overlap the bottom
+  // frame edge without letting captions leave the image.
+  const MAX_BOX_Y = 1;
   const MEME_ALIGNS = ['left', 'center', 'right'];
   const ALIGN_SET = new Set(MEME_ALIGNS);
   const SPAWN_SPOTS = [0.86, 0.14, 0.5, 0.32, 0.68];
@@ -72,24 +79,26 @@
   const ALL_CROP_PRESETS = [...CROP_PRESETS, ...MORE_CROP_PRESETS];
 
   // Every font here is already bundled in fonts/ and declared in fonts.css.
+  const ADJUST_FIELDS = [
+    { key: 'brightness', label: 'Brightness', min: -100, max: 100, def: 0 },
+    { key: 'contrast', label: 'Contrast', min: -100, max: 100, def: 0 },
+    { key: 'saturation', label: 'Saturation', min: -100, max: 100, def: 0 },
+    { key: 'warmth', label: 'Warmth', min: -100, max: 100, def: 0 },
+    { key: 'vignette', label: 'Vignette', min: 0, max: 100, def: 0 },
+  ];
+
   const MEME_FONTS = [
     { id: 'oswald', label: 'Oswald', family: 'Oswald', weight: 700 },
-    { id: 'bangers', label: 'Bangers', family: 'Bangers', weight: 400 },
-    { id: 'rowdies', label: 'Rowdies', family: 'Rowdies', weight: 700 },
-    { id: 'archivo', label: 'Archivo', family: 'Archivo', weight: 800 },
     { id: 'manrope', label: 'Manrope', family: 'Manrope', weight: 700 },
+    { id: 'rowdies', label: 'Rowdies', family: 'Rowdies', weight: 700 },
     { id: 'comic-neue', label: 'Comic Neue', family: 'Comic Neue', weight: 700 },
-    { id: 'special-elite', label: 'Special Elite', family: 'Special Elite', weight: 400 },
-    { id: 'fascinate', label: 'Fascinate', family: 'Fascinate', weight: 400 },
-    { id: 'limelight', label: 'Limelight', family: 'Limelight', weight: 400 },
-    { id: 'film-noir', label: 'Film Noir', family: 'Noto Serif Display Condensed', weight: 800 },
-    { id: 'yuji-syuku', label: 'Yuji Syuku', family: 'Yuji Syuku', weight: 400 },
-    { id: 'cinzel', label: 'Cinzel', family: 'Cinzel', weight: 700 },
-    { id: 'im-fell', label: 'IM FELL English', family: 'IM FELL English SC', weight: 400 },
     { id: 'syncopate', label: 'Syncopate', family: 'Syncopate', weight: 700 },
-    { id: 'nixie-gothic', label: 'Nixie Gothic', family: 'Nixie Gothic', weight: 400 },
-    { id: 'fraunces', label: 'Fraunces', family: 'Fraunces', weight: 700 },
-    { id: 'playfair', label: 'Playfair Display', family: 'Playfair Display', weight: 700 },
+    { id: 'crafty-girls', label: 'Crafty Girls', family: 'Crafty Girls', weight: 400 },
+    { id: 'croissant-one', label: 'Croissant One', family: 'Croissant One', weight: 400 },
+    { id: 'homemade-apple', label: 'Homemade Apple', family: 'Homemade Apple', weight: 400 },
+    { id: 'delicious-handrawn', label: 'Delicious Handrawn', family: 'Delicious Handrawn', weight: 400 },
+    { id: 'cookie', label: 'Cookie', family: 'Cookie', weight: 400 },
+    { id: 'cutive-mono', label: 'Cutive Mono', family: 'Cutive Mono', weight: 400 },
   ];
 
   const MEME_INKS = [
@@ -468,8 +477,8 @@
     return {
       id: String(src.id || 'b1'),
       text: typeof src.text === 'string' ? src.text.slice(0, 400) : '',
-      x: clamp(src.x != null ? src.x : 0.5, 0.06, 0.94),
-      y: clamp(src.y != null ? src.y : 0.86, 0.06, 0.94),
+      x: clamp(src.x != null ? src.x : 0.5, MIN_BOX_X, MAX_BOX_X),
+      y: clamp(src.y != null ? src.y : 0.86, MIN_BOX_Y, MAX_BOX_Y),
       w: clamp(src.w != null ? src.w : DEFAULT_WIDTH, MIN_WIDTH, MAX_WIDTH),
       size: clamp(src.size != null ? src.size : DEFAULT_SIZE, MIN_SIZE, MAX_SIZE),
       font: fontFor(src.font).id,
@@ -513,8 +522,8 @@
   }
 
   function snapBoxPosition(rawX, rawY, { stageWidth = 0, stageHeight = 0, thresholdPx = SNAP_THRESHOLD_PX, disabled = false } = {}) {
-    let x = clamp(rawX, 0.06, 0.94);
-    let y = clamp(rawY, 0.06, 0.94);
+    let x = clamp(rawX, MIN_BOX_X, MAX_BOX_X);
+    let y = clamp(rawY, MIN_BOX_Y, MAX_BOX_Y);
     let guideX = null;
     let guideY = null;
     if (disabled) return { x, y, guideX, guideY };
@@ -549,19 +558,136 @@
     return Array.isArray(boxes) && boxes.some((b) => b && typeof b.text === 'string' && b.text.trim().length > 0);
   }
 
+  // ---- Photo adjustments (brightness, contrast, saturation, warmth, vignette) ----
+
+  function normalizeAdjust(adjust) {
+    if (!adjust || typeof adjust !== 'object') return null;
+    const out = {};
+    for (const f of ADJUST_FIELDS) {
+      const raw = adjust[f.key];
+      if (raw == null || raw === '') continue;
+      const num = Number(raw);
+      if (!Number.isFinite(num)) continue;
+      const val = Math.round(clamp(num, f.min, f.max));
+      if (val !== f.def) out[f.key] = val;
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  function hasAdjustEdits(adjust) {
+    return normalizeAdjust(adjust) !== null;
+  }
+
+  // Applies brightness, contrast, warmth, saturation, and elliptical vignette in-place
+  // on an RGBA pixel buffer. Alpha is preserved and captions draw afterwards so text stays crisp.
+  function applyAdjustFilter(rgba, width, height, adjust) {
+    const norm = normalizeAdjust(adjust);
+    if (!norm || !rgba || !rgba.length) return rgba;
+    const bVal = (norm.brightness || 0) / 100;
+    const cVal = (norm.contrast || 0) / 100;
+    const sVal = (norm.saturation || 0) / 100;
+    const wVal = (norm.warmth || 0) / 100;
+    const vVal = (norm.vignette || 0) / 100;
+
+    const hasB = bVal !== 0;
+    const bOffset = bVal * 55;
+    const bGain = bVal >= 0 ? 1 + bVal * 0.25 : 1 + bVal * 0.45;
+    const hasC = cVal !== 0;
+    const cFactor = cVal >= 0 ? 1 + cVal * 0.9 : 1 + cVal * 0.65;
+    const hasW = wVal !== 0;
+    const hasS = sVal !== 0;
+    const sat = 1 + sVal;
+    const hasV = vVal > 0 && width > 0 && height > 0;
+    const vStrength = vVal * 0.68;
+    const invHalfW = hasV ? 2 / width : 0;
+    const invHalfH = hasV ? 2 / height : 0;
+
+    for (let i = 0, p = 0; i < rgba.length; i += 4, p++) {
+      if (rgba[i + 3] === 0) continue;
+      let r = rgba[i];
+      let g = rgba[i + 1];
+      let b = rgba[i + 2];
+
+      if (hasB) {
+        r = r * bGain + bOffset;
+        g = g * bGain + bOffset;
+        b = b * bGain + bOffset;
+      }
+
+      if (hasC) {
+        r = 128 + (r - 128) * cFactor;
+        g = 128 + (g - 128) * cFactor;
+        b = 128 + (b - 128) * cFactor;
+      }
+
+      if (hasW) {
+        const lumN = clamp((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255, 0, 1);
+        const t = 2 * lumN - 1;
+        const wScale = 1 - t * t * t * t;
+        r += wVal * 28 * wScale;
+        g += wVal * 6 * wScale;
+        b -= wVal * 28 * wScale;
+      }
+
+      if (hasS) {
+        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        if (sat <= 0) {
+          r = lum;
+          g = lum;
+          b = lum;
+        } else {
+          r = lum + (r - lum) * sat;
+          g = lum + (g - lum) * sat;
+          b = lum + (b - lum) * sat;
+        }
+      }
+
+      if (hasV) {
+        const px = p % width;
+        const py = (p - px) / width;
+        const dx = (px + 0.5) * invHalfW - 1;
+        const dy = (py + 0.5) * invHalfH - 1;
+        const dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist > 0.45) {
+          const u = clamp((dist - 0.45) / 0.964, 0, 1);
+          const falloff = u * u * (3 - 2 * u);
+          const mul = 1 - falloff * vStrength;
+          r *= mul;
+          g *= mul;
+          b *= mul;
+        }
+      }
+
+      rgba[i] = r <= 0 ? 0 : r >= 255 ? 255 : Math.round(r);
+      rgba[i + 1] = g <= 0 ? 0 : g >= 255 ? 255 : Math.round(g);
+      rgba[i + 2] = b <= 0 ? 0 : b >= 255 ? 255 : Math.round(b);
+    }
+    return rgba;
+  }
+
+  function applyAdjustFilterToCanvas(ctx, width, height, adjust) {
+    const norm = normalizeAdjust(adjust);
+    if (!norm || !ctx || !(width > 0 && height > 0)) return;
+    const img = ctx.getImageData(0, 0, width, height);
+    applyAdjustFilter(img.data, width, height, norm);
+    ctx.putImageData(img, 0, 0);
+  }
+
   function hasMemeEdits(state) {
     if (!state || typeof state !== 'object') return false;
     return hasCaptionText(state.boxes)
       || hasCrop(state.crop)
       || normalizeRotate(state.rotate) !== 0
+      || hasAdjustEdits(state.adjust)
       || hasOutputEdits(state.output);
   }
 
-  function serializeMemeState(boxes, { rotate = 0, crop = null, output = null } = {}) {
+  function serializeMemeState(boxes, { rotate = 0, crop = null, adjust = null, output = null } = {}) {
     return {
       version: 1,
       rotate: normalizeRotate(rotate),
       crop: normalizeCrop(crop),
+      adjust: normalizeAdjust(adjust),
       output: normalizeOutput(output),
       boxes: (boxes || []).slice(0, MAX_BOXES).map(clampBox),
     };
@@ -589,6 +715,7 @@
     const b = serializeMemeState(baseline && baseline.boxes, baseline || {});
     if (a.rotate !== b.rotate) return true;
     if (JSON.stringify(a.crop) !== JSON.stringify(b.crop)) return true;
+    if (JSON.stringify(a.adjust) !== JSON.stringify(b.adjust)) return true;
     if (JSON.stringify(a.output) !== JSON.stringify(b.output)) return true;
     return JSON.stringify(stripBoxIds(a.boxes)) !== JSON.stringify(stripBoxIds(b.boxes));
   }
@@ -600,12 +727,13 @@
 
   function deserializeState(meme) {
     if (!meme || typeof meme !== 'object') {
-      return { version: 1, rotate: 0, crop: null, output: null, boxes: [] };
+      return { version: 1, rotate: 0, crop: null, adjust: null, output: null, boxes: [] };
     }
     return {
       version: 1,
       rotate: normalizeRotate(meme.rotate),
       crop: normalizeCrop(meme.crop),
+      adjust: normalizeAdjust(meme.adjust),
       output: normalizeOutput(meme.output),
       boxes: Array.isArray(meme.boxes) ? meme.boxes.slice(0, MAX_BOXES).map(clampBox) : [],
     };
@@ -694,8 +822,15 @@
     const boxW = Math.min(imgW * 0.98, contentW + padX * 2);
     const boxH = Math.min(imgH * 0.98, totalH + padY * 2);
 
+    // Built-in vertical box padding plus the extra half-leading from lineHeight otherwise
+    // forces a gap above the bottom edge. Allow just that slack to overhang the bottom
+    // edge so captions can sit flush against the frame without clipping the letters.
+    const bottomOverhang = Math.min(padY + (lineHeight - fontPx) / 2, boxH * 0.25);
+    const minCy = boxH / 2;
+    const maxCy = Math.max(minCy, imgH - boxH / 2 + bottomOverhang);
+
     const cx = clamp(b.x * imgW, boxW / 2, Math.max(boxW / 2, imgW - boxW / 2));
-    const cy = clamp(b.y * imgH, boxH / 2, Math.max(boxH / 2, imgH - boxH / 2));
+    const cy = clamp(b.y * imgH, minCy, maxCy);
     const innerHalf = Math.max(0, boxW / 2 - padX);
     const textX = b.align === 'left'
       ? cx - innerHalf + strokePx * 0.5
@@ -1619,6 +1754,9 @@
     const crop = normalizeCrop(
       options.crop !== undefined ? options.crop : (boxesOrState && !Array.isArray(boxesOrState) ? boxesOrState.crop : null)
     );
+    const adjust = normalizeAdjust(
+      options.adjust !== undefined ? options.adjust : (boxesOrState && !Array.isArray(boxesOrState) ? boxesOrState.adjust : null)
+    );
     const rawOutput = options.output !== undefined
       ? options.output
       : (boxesOrState && !Array.isArray(boxesOrState) ? boxesOrState.output : null);
@@ -1675,6 +1813,7 @@
         }
         outCtx.clearRect(0, 0, out.width, out.height);
         outCtx.drawImage(frameSurf, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, 0, 0, out.width, out.height);
+        if (adjust) applyAdjustFilterToCanvas(outCtx, out.width, out.height, adjust);
         if (overlayCanvas) outCtx.drawImage(overlayCanvas, 0, 0);
         renderedFrames.push({
           rgba: outCtx.getImageData(0, 0, out.width, out.height).data,
@@ -1724,8 +1863,9 @@
       const staticOutput = normalizeOutput(rawOutput, { isGif: false });
       const out = resolveOutputDimensions(cropRect.sw, cropRect.sh, staticOutput, MAX_EXPORT_EDGE);
       const canvas = makeSurface(out.width, out.height, true);
-      const ctx = canvas.getContext('2d', { colorSpace: 'display-p3' }) || canvas.getContext('2d');
+      const ctx = canvas.getContext('2d', { colorSpace: 'display-p3', willReadFrequently: !!adjust }) || canvas.getContext('2d');
       ctx.drawImage(rotated, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, 0, 0, out.width, out.height);
+      if (adjust) applyAdjustFilterToCanvas(ctx, out.width, out.height, adjust);
 
       const sourceType = mimeHint || sourceBlob.type || 'image/jpeg';
       const keepAlpha = sourceType !== 'image/jpeg' && hasAlphaPixels(ctx, out.width, out.height);
@@ -1833,6 +1973,7 @@
 
       let rotate = initial.rotate;
       let crop = initial.crop;
+      let adjust = initial.adjust;
       let output = normalizeOutput(initial.output, { isGif: isAnimatedGif });
       let boxes = initial.boxes;
       let activeId = boxes.length ? boxes[0].id : null;
@@ -1867,6 +2008,8 @@
         autoCropNotice = true;
       } else if (!hasCaptionText(boxes) && (hasCrop(crop) || rotate !== 0)) {
         mode = 'crop';
+      } else if (!hasCaptionText(boxes) && hasAdjustEdits(adjust)) {
+        mode = 'adjust';
       } else if (!hasCaptionText(boxes) && hasOutputEdits(output, { isGif: isAnimatedGif })) {
         mode = 'size';
       } else if (!boxes.length) {
@@ -1874,8 +2017,8 @@
         activeId = boxes[0].id;
       }
       // Snapshot the opened state so an accidental click outside the modal never
-      // discards unapplied text, box placement/styling, crop, rotation, or size/compression edits.
-      const baselineState = serializeMemeState(boxes, { rotate, crop, output });
+      // discards unapplied text, box placement/styling, crop, rotation, adjust, or size edits.
+      const baselineState = serializeMemeState(boxes, { rotate, crop, adjust, output });
       let dismissGuardNotice = false;
       let dismissGuardTimer = null;
       let estimateTimer = null;
@@ -1978,7 +2121,22 @@
       const heading = h('h3', { className: 'meme-title', textContent: t('Memeify') });
       const head = h('div', { className: 'meme-head' }, [heading]);
 
-      // Mode switch: Text | Crop & rotate | Size
+      // Mode switch: Text | Crop & rotate | Adjust | Size
+      const slidersIcon = (() => {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('width', '14');
+        svg.setAttribute('height', '14');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '2');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        svg.setAttribute('aria-hidden', 'true');
+        svg.innerHTML = '<line x1="4" y1="6" x2="20" y2="6"></line><circle cx="9" cy="6" r="2" fill="currentColor"></circle><line x1="4" y1="12" x2="20" y2="12"></line><circle cx="15" cy="12" r="2" fill="currentColor"></circle><line x1="4" y1="18" x2="20" y2="18"></line><circle cx="11" cy="18" r="2" fill="currentColor"></circle>';
+        return svg;
+      })();
       const textTabBtn = h('button', {
         className: 'meme-mode-btn',
         type: 'button',
@@ -1989,13 +2147,19 @@
         type: 'button',
         'aria-pressed': 'false',
       }, [icon('crop'), h('span', { textContent: t('Crop & rotate') })]);
+      const adjustTabBtn = h('button', {
+        className: 'meme-mode-btn',
+        type: 'button',
+        'aria-pressed': 'false',
+      }, [slidersIcon, h('span', { textContent: t('Adjust') })]);
+      adjustTabBtn.dataset.mode = 'adjust';
       const sizeTabBtn = h('button', {
         className: 'meme-mode-btn',
         type: 'button',
         'aria-pressed': 'false',
       }, [icon('minimize-2'), h('span', { textContent: t('Size') })]);
       sizeTabBtn.dataset.mode = 'size';
-      const modeSwitch = h('div', { className: 'meme-mode-switch', role: 'group', 'aria-label': t('Memeify') }, [textTabBtn, cropTabBtn, sizeTabBtn]);
+      const modeSwitch = h('div', { className: 'meme-mode-switch', role: 'group', 'aria-label': t('Memeify') }, [textTabBtn, cropTabBtn, adjustTabBtn, sizeTabBtn]);
 
       // Canvas stage + interactive box/crop overlays
       const stageOuter = h('div', { className: 'meme-stage-outer' });
@@ -2424,7 +2588,44 @@
       const footRight = h('div', { className: 'meme-foot-right' }, [cancelBtn, applyBtn]);
       const foot = h('div', { className: 'meme-foot' }, [footLeft, footRight]);
 
-      card.append(closeBtn, head, modeSwitch, stageOuter, textTools, cropTools, sizeTools, hintEl, errEl, foot);
+      // ---- Adjust panel (brightness, contrast, saturation, warmth, vignette) ----
+      const adjustControls = new Map();
+      const adjustGrid = h('div', { className: 'meme-adjust-grid' });
+      for (const field of ADJUST_FIELDS) {
+        const labelEl = h('span', {
+          className: 'meme-adjust-label',
+          textContent: t(field.label),
+          title: t('Double-click to reset'),
+        });
+        const input = document.createElement('input');
+        input.type = 'range';
+        input.className = 'meme-adjust-slider';
+        input.min = String(field.min);
+        input.max = String(field.max);
+        input.step = '1';
+        input.value = String(field.def);
+        input.setAttribute('aria-label', t(field.label));
+        input.dataset.adjust = field.key;
+        const valEl = h('span', { className: 'meme-adjust-val', textContent: '0' });
+        const row = h('label', { className: 'meme-adjust-row' }, [labelEl, input, valEl]);
+        adjustGrid.append(row);
+        adjustControls.set(field.key, { field, input, valEl, labelEl });
+      }
+      const bwQuickBtn = h('button', {
+        className: 'secondary meme-preset-btn meme-color-quick-btn',
+        type: 'button',
+        'aria-pressed': 'false',
+        textContent: t('B&W'),
+      });
+      const resetAdjustBtn = h('button', {
+        className: 'ghost meme-size-reset meme-color-reset hidden',
+        type: 'button',
+        textContent: t('Reset adjustments'),
+      });
+      const adjustActions = h('div', { className: 'meme-color-actions' }, [bwQuickBtn, resetAdjustBtn]);
+      const adjustTools = h('div', { className: 'meme-tools meme-adjust-tools hidden' }, [adjustGrid, adjustActions]);
+
+      card.append(closeBtn, head, modeSwitch, stageOuter, textTools, cropTools, adjustTools, sizeTools, hintEl, errEl, foot);
       backdrop.append(card);
       document.body.append(backdrop);
 
@@ -2450,7 +2651,7 @@
       }
 
       function currentEstimateKey() {
-        return JSON.stringify(serializeMemeState(boxes, { rotate, crop, output }));
+        return JSON.stringify(serializeMemeState(boxes, { rotate, crop, adjust, output }));
       }
 
       function renderSizeSummary() {
@@ -2536,7 +2737,7 @@
           estimateTimer = null;
           if (closed || seq !== estimateSeq || !currentCropValidation().ok) return;
           try {
-            const state = serializeMemeState(boxes, { rotate, crop, output });
+            const state = serializeMemeState(boxes, { rotate, crop, adjust, output });
             const res = await renderMemeBlob(sourceBlob, state, {
               mimeHint: sourceMime,
               decodedGif: isAnimatedGif ? decodedGif : null,
@@ -2579,6 +2780,7 @@
         const cropCheck = currentCropValidation();
         const isText = mode === 'text';
         const isCrop = mode === 'crop';
+        const isAdjust = mode === 'adjust';
         const isSize = mode === 'size';
 
         textTabBtn.classList.toggle('is-active', isText);
@@ -2589,13 +2791,33 @@
         cropTabBtn.setAttribute('aria-pressed', isCrop ? 'true' : 'false');
         cropTabBtn.disabled = busy;
 
+        adjustTabBtn.classList.toggle('is-active', isAdjust);
+        adjustTabBtn.setAttribute('aria-pressed', isAdjust ? 'true' : 'false');
+        adjustTabBtn.disabled = busy || (!isAdjust && !cropCheck.ok);
+
         sizeTabBtn.classList.toggle('is-active', isSize);
         sizeTabBtn.setAttribute('aria-pressed', isSize ? 'true' : 'false');
         sizeTabBtn.disabled = busy || (!isSize && !cropCheck.ok);
 
         textTools.classList.toggle('hidden', !isText);
         cropTools.classList.toggle('hidden', !isCrop);
+        adjustTools.classList.toggle('hidden', !isAdjust);
         sizeTools.classList.toggle('hidden', !isSize);
+
+        const normAdj = normalizeAdjust(adjust) || {};
+        for (const [key, ctrl] of adjustControls) {
+          const val = normAdj[key] != null ? normAdj[key] : ctrl.field.def;
+          ctrl.input.disabled = busy;
+          if (Number(ctrl.input.value) !== val) ctrl.input.value = String(val);
+          ctrl.valEl.textContent = val > 0 ? `+${val}` : String(val);
+        }
+        const isBw = normAdj.saturation === -100;
+        bwQuickBtn.classList.toggle('is-active', isBw);
+        bwQuickBtn.setAttribute('aria-pressed', isBw ? 'true' : 'false');
+        bwQuickBtn.disabled = busy;
+        const hasAdj = hasAdjustEdits(adjust);
+        resetAdjustBtn.classList.toggle('hidden', !hasAdj);
+        resetAdjustBtn.disabled = busy || !hasAdj;
         overlayBoxes.classList.toggle('hidden', !isText);
         overlayCrop.classList.toggle('hidden', !isCrop);
         syncZoomControls();
@@ -2767,7 +2989,7 @@
           }
         }
 
-        const hasEdits = hasMemeEdits({ boxes, rotate, crop, output });
+        const hasEdits = hasMemeEdits({ boxes, rotate, crop, adjust, output });
         const canApply = cropCheck.ok && (hasEdits || hadExistingMeme);
         applyBtn.disabled = busy || !canApply;
         downloadBtn.disabled = busy || !cropCheck.ok;
@@ -2861,7 +3083,7 @@
       function setMode(next) {
         if (next === mode) return;
         hideGuides();
-        if (next === 'text' || next === 'size') {
+        if (next === 'text' || next === 'adjust' || next === 'size') {
           if (!currentCropValidation().ok) return;
           autoCropNotice = false;
         }
@@ -2966,13 +3188,13 @@
                     const visW = clamp(startVisW + dxNorm, minVisW, maxVisW);
                     cur.w = clamp(visW - padNorm, MIN_WIDTH, MAX_WIDTH);
                     const actualVisW = Math.min(maxVisW, cur.w + padNorm);
-                    cur.x = clamp(anchorLeft + actualVisW / 2, 0.06, 0.94);
+                    cur.x = clamp(anchorLeft + actualVisW / 2, MIN_BOX_X, MAX_BOX_X);
                   } else {
                     const maxVisW = Math.min(0.98, Math.max(minVisW, anchorRight));
                     const visW = clamp(startVisW - dxNorm, minVisW, maxVisW);
                     cur.w = clamp(visW - padNorm, MIN_WIDTH, MAX_WIDTH);
                     const actualVisW = Math.min(maxVisW, cur.w + padNorm);
-                    cur.x = clamp(anchorRight - actualVisW / 2, 0.06, 0.94);
+                    cur.x = clamp(anchorRight - actualVisW / 2, MIN_BOX_X, MAX_BOX_X);
                   }
                   scheduleDraw();
                 };
@@ -3005,14 +3227,14 @@
                   const visW = clamp(r.width + delta, minVisW, maxVisW);
                   cur.w = clamp(visW - padNorm, MIN_WIDTH, MAX_WIDTH);
                   const actualVisW = Math.min(maxVisW, cur.w + padNorm);
-                  cur.x = clamp(anchorLeft + actualVisW / 2, 0.06, 0.94);
+                  cur.x = clamp(anchorLeft + actualVisW / 2, MIN_BOX_X, MAX_BOX_X);
                 } else {
                   const anchorRight = r.left + r.width;
                   const maxVisW = Math.min(0.98, Math.max(minVisW, anchorRight));
                   const visW = clamp(r.width - delta, minVisW, maxVisW);
                   cur.w = clamp(visW - padNorm, MIN_WIDTH, MAX_WIDTH);
                   const actualVisW = Math.min(maxVisW, cur.w + padNorm);
-                  cur.x = clamp(anchorRight - actualVisW / 2, 0.06, 0.94);
+                  cur.x = clamp(anchorRight - actualVisW / 2, MIN_BOX_X, MAX_BOX_X);
                 }
                 drawNow();
               });
@@ -3075,8 +3297,8 @@
               const startX = e.clientX;
               const startY = e.clientY;
               const startRect = latestRects.get(cur.id);
-              const origX = startRect ? clamp(startRect.left + startRect.width / 2, 0.06, 0.94) : cur.x;
-              const origY = startRect ? clamp(startRect.top + startRect.height / 2, 0.06, 0.94) : cur.y;
+              const origX = startRect ? clamp(startRect.left + startRect.width / 2, MIN_BOX_X, MAX_BOX_X) : cur.x;
+              const origY = startRect ? clamp(startRect.top + startRect.height / 2, MIN_BOX_Y, MAX_BOX_Y) : cur.y;
               let moved = false;
               const stageRect = stage.getBoundingClientRect();
               const onMove = (ev) => {
@@ -3106,8 +3328,8 @@
                   drawNow();
                   const endRect = latestRects.get(cur.id);
                   if (endRect) {
-                    cur.x = clamp(endRect.left + endRect.width / 2, 0.06, 0.94);
-                    cur.y = clamp(endRect.top + endRect.height / 2, 0.06, 0.94);
+                    cur.x = clamp(endRect.left + endRect.width / 2, MIN_BOX_X, MAX_BOX_X);
+                    cur.y = clamp(endRect.top + endRect.height / 2, MIN_BOX_Y, MAX_BOX_Y);
                   }
                   dragJustEnded = true;
                   setTimeout(() => { dragJustEnded = false; }, 0);
@@ -3125,10 +3347,13 @@
               const cur = boxes.find((b) => b.id === rect.id);
               if (!cur) return;
               const step = e.shiftKey ? 0.04 : 0.01;
-              if (e.key === 'ArrowLeft') { e.preventDefault(); cur.x = clamp(cur.x - step, 0.06, 0.94); scheduleDraw(); }
-              else if (e.key === 'ArrowRight') { e.preventDefault(); cur.x = clamp(cur.x + step, 0.06, 0.94); scheduleDraw(); }
-              else if (e.key === 'ArrowUp') { e.preventDefault(); cur.y = clamp(cur.y - step, 0.06, 0.94); scheduleDraw(); }
-              else if (e.key === 'ArrowDown') { e.preventDefault(); cur.y = clamp(cur.y + step, 0.06, 0.94); scheduleDraw(); }
+              const r = latestRects.get(cur.id);
+              const baseX = r ? clamp(r.left + r.width / 2, MIN_BOX_X, MAX_BOX_X) : cur.x;
+              const baseY = r ? clamp(r.top + r.height / 2, MIN_BOX_Y, MAX_BOX_Y) : cur.y;
+              if (e.key === 'ArrowLeft') { e.preventDefault(); cur.x = clamp(baseX - step, MIN_BOX_X, MAX_BOX_X); scheduleDraw(); }
+              else if (e.key === 'ArrowRight') { e.preventDefault(); cur.x = clamp(baseX + step, MIN_BOX_X, MAX_BOX_X); scheduleDraw(); }
+              else if (e.key === 'ArrowUp') { e.preventDefault(); cur.y = clamp(baseY - step, MIN_BOX_Y, MAX_BOX_Y); scheduleDraw(); }
+              else if (e.key === 'ArrowDown') { e.preventDefault(); cur.y = clamp(baseY + step, MIN_BOX_Y, MAX_BOX_Y); scheduleDraw(); }
               else if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); removeBox(cur.id); }
               else if (e.key === 'Enter') { e.preventDefault(); selectBox(cur.id, true); }
             });
@@ -3141,6 +3366,16 @@
           el.style.top = (rect.top * 100).toFixed(3) + '%';
           el.style.width = (rect.width * 100).toFixed(3) + '%';
           el.style.height = (rect.height * 100).toFixed(3) + '%';
+          // When a box's bottom padding overhangs past the bottom of the frame, keep the
+          // corner scale handle anchored on the frame's bottom edge so stageOuter's overflow
+          // clip never hides it.
+          const scaleEl = el.querySelector('.meme-box-scale');
+          if (scaleEl) {
+            const overhang = rect.top + rect.height - 1;
+            scaleEl.style.bottom = overhang > 0 && rect.height > 0
+              ? `calc(${((overhang / rect.height) * 100).toFixed(3)}% - 8px)`
+              : '';
+          }
         }
       }
 
@@ -3161,6 +3396,7 @@
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, cw, ch);
         ctx.drawImage(surf, 0, 0, cw, ch);
+        if (adjust) applyAdjustFilterToCanvas(ctx, cw, ch, adjust);
 
         const c = currentCropNorm();
         const fx = Math.round(c.x * cw);
@@ -3200,6 +3436,7 @@
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, cw, ch);
         ctx.drawImage(surf, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, 0, 0, cw, ch);
+        if (adjust) applyAdjustFilterToCanvas(ctx, cw, ch, adjust);
 
         // Draw captions in true export coordinates (out.width x out.height) scaled
         // onto the preview canvas so line breaks and stroke weight match export 1:1.
@@ -3264,6 +3501,7 @@
             sizeFallbackCtx.fillRect(0, 0, out.width, out.height);
           }
           sizeFallbackCtx.drawImage(surf, cropRect.sx, cropRect.sy, cropRect.sw, cropRect.sh, 0, 0, out.width, out.height);
+          if (adjust) applyAdjustFilterToCanvas(sizeFallbackCtx, out.width, out.height, adjust);
           drawMeme(sizeFallbackCtx, null, out.width, out.height, boxes, {
             showPlaceholders: false,
             skipClear: true,
@@ -3321,7 +3559,7 @@
 
       function drawNow() {
         if (closed) return;
-        const ctx = canvas.getContext('2d');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true }) || canvas.getContext('2d');
         if (!ctx) return;
         if (mode === 'crop') drawCropStage(ctx);
         else if (mode === 'size') drawSizeStage(ctx);
@@ -3502,7 +3740,49 @@
 
       textTabBtn.addEventListener('click', () => setMode('text'));
       cropTabBtn.addEventListener('click', () => setMode('crop'));
+      adjustTabBtn.addEventListener('click', () => setMode('adjust'));
       sizeTabBtn.addEventListener('click', () => setMode('size'));
+
+      // ---- Photo adjust event wiring ----
+      function applyAdjustPatch(patch, immediate) {
+        const merged = Object.assign({}, adjust || {}, patch || {});
+        adjust = normalizeAdjust(merged);
+        syncControls();
+        if (immediate) drawNow();
+        else scheduleDraw();
+      }
+
+      for (const [key, ctrl] of adjustControls) {
+        ctrl.input.addEventListener('input', () => {
+          if (busy) return;
+          const v = Math.round(clamp(Number(ctrl.input.value), ctrl.field.min, ctrl.field.max));
+          applyAdjustPatch({ [key]: v }, false);
+        });
+        ctrl.input.addEventListener('change', () => {
+          if (busy) return;
+          const v = Math.round(clamp(Number(ctrl.input.value), ctrl.field.min, ctrl.field.max));
+          applyAdjustPatch({ [key]: v }, true);
+        });
+        const resetOne = () => {
+          if (busy) return;
+          applyAdjustPatch({ [key]: ctrl.field.def }, true);
+        };
+        ctrl.input.addEventListener('dblclick', resetOne);
+        ctrl.labelEl.addEventListener('dblclick', resetOne);
+      }
+
+      bwQuickBtn.addEventListener('click', () => {
+        if (bwQuickBtn.disabled) return;
+        const curSat = (adjust && adjust.saturation != null) ? adjust.saturation : 0;
+        applyAdjustPatch({ saturation: curSat === -100 ? 0 : -100 }, true);
+      });
+
+      resetAdjustBtn.addEventListener('click', () => {
+        if (busy) return;
+        adjust = null;
+        syncControls();
+        drawNow();
+      });
 
       // ---- Size & compression event wiring ----
       zoomBar.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -3733,7 +4013,7 @@
         busy = true;
         syncControls();
         try {
-          const state = serializeMemeState(boxes, { rotate, crop, output });
+          const state = serializeMemeState(boxes, { rotate, crop, adjust, output });
           const rendered = await renderMemeBlob(sourceBlob, state, {
             mimeHint: sourceMime,
             decodedGif: isAnimatedGif ? decodedGif : null,
@@ -3773,7 +4053,7 @@
       applyBtn.addEventListener('click', async () => {
         if (busy || !currentCropValidation().ok) return;
         errEl.textContent = '';
-        const state = serializeMemeState(boxes, { rotate, crop, output });
+        const state = serializeMemeState(boxes, { rotate, crop, adjust, output });
         if (!hasMemeEdits(state)) {
           if (hadExistingMeme) {
             busy = true;
@@ -3938,7 +4218,7 @@
         if (e.target !== backdrop || busy || dragJustEnded || startedInside) return;
         // Clicking the dim space beside Memeify must never wipe out unapplied text,
         // box edits, crop, rotation, or size/compression — keep the user's place and point at Apply/Cancel.
-        if (hasUnsavedChanges({ boxes, rotate, crop, output }, baselineState)) {
+        if (hasUnsavedChanges({ boxes, rotate, crop, adjust, output }, baselineState)) {
           showDismissGuardNotice();
           return;
         }
@@ -3974,6 +4254,10 @@
     MAX_WIDTH,
     MIN_SIZE,
     MAX_SIZE,
+    MIN_BOX_X,
+    MAX_BOX_X,
+    MIN_BOX_Y,
+    MAX_BOX_Y,
     MAX_BOXES,
     MIN_DIM,
     MAX_RATIO,
@@ -3990,6 +4274,7 @@
     MIN_SIZE_ZOOM,
     MAX_SIZE_ZOOM,
     SIZE_ZOOM_STEPS,
+    ADJUST_FIELDS,
     isMemeable,
     isGifBytes,
     decodeGif,
@@ -4001,6 +4286,9 @@
     rotateCropRect,
     croppedPixelRect,
     exportDimensions,
+    normalizeAdjust,
+    hasAdjustEdits,
+    applyAdjustFilter,
     normalizeOutput,
     hasOutputEdits,
     minAllowedMaxEdge,

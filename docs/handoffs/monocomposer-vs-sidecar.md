@@ -1,8 +1,9 @@
 # Monocomposer vs Sidecar: the gaps
 
-The monocomposer (`src/lib/sidecar/mount.ts`, the top of the stack is
-`feat/composer-pow`, merged with `upstream/main` at a902ce4f) side by side with Sidecar's full-size composer (`compose.js`, `longform.js`,
-`composer-core.js` at cf29ba5f). `composer-feature-parity.md` compares Sidecar
+Updated 2026-12-18. The monocomposer (`src/lib/sidecar/mount.ts`, stacked on
+`fix/mono-countdown-contrast`, with vendored `composer-core.js` and
+`sidecar-styles.css` synced to Sidecar `d8bae890`) side by side with Sidecar's
+full-size composer (`compose.js`, `longform.js`, `composer-core.js`). `composer-feature-parity.md` compares Sidecar
 with this app's *old* composers; this compares it with the new one, and calls
 out where the new one is behind the old.
 
@@ -32,7 +33,7 @@ Article, so each of these is a regression until it closes.
 | Paste/drop files → upload | ✅ | ✅ | |
 | Image URL alone on a line → "Attach this image" | ✅ | ✅ | |
 | Tracking-tag cleanup | ✅ | ✅ | the core editor's own row (not hand-tested here) |
-| **http → https offer**, and Post held once over http links | ✅ | ❌ | core:2944–3073 |
+| **http → https offer**, and Post held once over http links | ✅ | ✅ | wired via `editorApi.holdForHttp` |
 | Bare npub/nevent → `nostr:` on publish | ✅ | ✅ | `linkBareRefs`, with B1 |
 | Character count | ✅ | ✅ | in the Write/Preview row |
 | Placeholder per mode (reply / poll / note) | ✅ | ◐ | one placeholder for notes and polls |
@@ -47,7 +48,8 @@ Article, so each of these is a regression until it closes.
 | Upload in progress | ✅ stripes | ✅ | stripes plus a placeholder cell per file |
 | Strip: drag, ←/→, remove | ✅ | ✅ | |
 | ALT editor, imeta (video type/size) | ✅ | ✅ | |
-| **Links drawer** ("N attachments, added to the end"; copy links) | ✅ | ❌ | `buildMediaDrawer` |
+| **Links drawer** ("N attachments, added to the end"; copy links) | ✅ | ✅ | `buildMediaDrawer`, plus sticky footer dock strip |
+| **Staged local media + Memeify** (IndexedDB until Post, remote URL Memeify, BlurHash `imeta`) | ✅ sepia Colorizer + 17 Sidecar fonts | ➖ | curated 11 kitchen/display fonts + photo Adjust tab (brightness, contrast, saturation, warmth, vignette, B&W) |
 | Quote card in the strip, move above/below the pictures | ✅ | ✅ | B5 |
 | Strip hidden in Preview | ❌ | ➖ | asked for here |
 
@@ -58,7 +60,8 @@ Article, so each of these is a regression until it closes.
 | Reply target block, NIP-10 / NIP-22 tags | ✅ | ❌ | replies still go through the app's reply composer; not a regression until the monocomposer takes them |
 | Reply drafts kept apart | ✅ | ❌ | |
 | Pasted reference → quote; falls back to text when not found | ✅ | ✅ | with a toast, as Sidecar |
-| "Move the quote into the attachments" offer | ✅ | ❌ | |
+| "Move the quote into the attachments" offer | ✅ | ✅ | `onMoveQuote` in `buildMediaDrawer` |
+| Quoted article card (cover, title, summary) | ✅ | ✅ | synced in `composer-core.js` (`d8bae890`) |
 
 ## Polls
 
@@ -73,8 +76,8 @@ Article, so each of these is a regression until it closes.
 
 | Feature | Sidecar | Mono | Note |
 |---|---|---|---|
-| Review countdown | ✅ preview of the note, Post now / Cancel | ◐ | this app's wide fill bar; no preview of the note during the countdown |
-| **Repeat-post guard** ("You posted this X ago") | ✅ | ❌ | core:6577 |
+| Review countdown | ✅ preview of the note, Post now / Cancel | ➖ | 44 px round red X Cancel + 44 px 25%-track fill bar matching iOS/Android, readable in light and dark themes; no preview during countdown |
+| **Repeat-post guard** ("You posted this X ago") | ✅ | ✅ | `postFingerprint` + 2 s hold in `mount.ts` |
 | Relay choice | ✅ write relays | ◐ | popover works; unstyled |
 | **Relay report**: which took it, which refused, why | ✅ expandable | ❌ | only "Sent to N of M" |
 | After posting | receipt card: Open in…, Write another | ➖ | closes, with a toast |
@@ -98,7 +101,7 @@ Article, so each of these is a regression until it closes.
 | NIP-37 relay copies | ✅ explicit Save/Check | ➖ | pushed on close, read on open, Sync now; decrypt once per version |
 | Drafts pane: list, open, new | ✅ | ✅ | |
 | Delete needs a second tap | ✅ | ✅ | "Delete this draft?" / "Delete it from your relays?", tap again on the trash or the row; settles after 4s; the ask survives a sync repainting the list |
-| **Article/recipe drafts in the list**, dot on their tab | ✅ | ❌ | kept per tab, not listed |
+| **Article/recipe drafts in the list**, dot on their tab | ✅ | ◐ | listed and deletable in Saved drafts (local-only until longform publish); no dot on their tab yet |
 | **Account switch mid-draft** ("Now writing as X") | ✅ | ❌ | the account is read once, at open |
 
 ## Articles tab
@@ -131,7 +134,7 @@ Article, so each of these is a regression until it closes.
 |---|---|---|---|
 | Locked store / Unlock to post | ✅ | ➖ | no such state here |
 | Cmd+Enter to post | ❌ | ❌ | neither |
-| Light themes | ✅ | ❌ | theme mapping assumes dark |
+| Light themes | ✅ | ◐ | countdown bar and placeholders adapt to light themes; `zapcooking-theme.css` still sets `color-scheme: dark` and white-alpha hover/border tokens |
 
 ## Since the upstream merge (a902ce4f)
 

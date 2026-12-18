@@ -926,6 +926,8 @@ button { cursor: pointer; }
 .icon-btn.sm { font-size: 14px; padding: 5px 6px; }
 .icon-btn svg { width: 19px; height: 19px; display: block; }
 .icon-btn.sm svg { width: 16px; height: 16px; }
+/* A copy that worked, said on the button: its icon is a check for a moment (confirmAt). */
+.icon-btn.is-copied { color: var(--success); }
 /* Settings close: give it a resting background + border so it reads as a
    dismissable view, not a toolbar icon that only appears on hover. */
 .icon-btn.settings-close {
@@ -938,6 +940,55 @@ button { cursor: pointer; }
   background: var(--hover-medium);
 }
 #settings-logo { cursor: pointer; }
+/* Settings sync status in the Settings bar: a line of muted text with a cloud, no chrome
+   (a status is not a result). Sits just left of the close button. */
+.settings-sync-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  margin-right: 10px;
+  min-width: 0;
+  padding: 0 0 0 12px; /* keeps a long label off the logo; the label ellipsizes instead */
+  border: none;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: default;
+}
+.settings-sync-chip[hidden] { display: none; }
+.settings-sync-chip svg { width: 16px; height: 16px; flex-shrink: 0; }
+.settings-sync-chip-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.settings-sync-chip[data-state="syncing"] svg { animation: sync-pulse 1.4s ease-in-out infinite; }
+.settings-sync-chip[data-state="synced"],
+.settings-sync-chip[data-state="merged"] { color: var(--success); }
+.settings-sync-chip[data-state="pending"] { color: var(--warn); cursor: pointer; }
+.settings-sync-chip[data-state="pending"]:hover .settings-sync-chip-label { text-decoration: underline; }
+/* The gear outside Settings: a small dot while a settings write is on its way, amber
+   while one waits to retry. Drawn over the icon's corner, so nothing shifts. */
+#settings-btn { position: relative; }
+#settings-btn[data-sync-state]::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lav);
+  pointer-events: none;
+}
+#settings-btn[data-sync-state="syncing"]::after { animation: sync-pulse 1.4s ease-in-out infinite; }
+#settings-btn[data-sync-state="pending"]::after { background: var(--warn); }
+@keyframes sync-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) {
+  .settings-sync-chip[data-state="syncing"] svg,
+  #settings-btn[data-sync-state="syncing"]::after { animation: none; }
+}
+html.reduce-balance-motion .settings-sync-chip[data-state="syncing"] svg,
+html.reduce-balance-motion #settings-btn[data-sync-state="syncing"]::after { animation: none; }
 .account-stat-add-link {
   border: none;
   background: transparent;
@@ -1201,7 +1252,6 @@ body.panel-narrow .wallet-budgets .item-actions { justify-content: flex-end; }
   font: inherit; color: inherit; text-align: start;
   cursor: pointer;
 }
-.acct-row:has(.acct-row-main:not(button)) { cursor: default; }
 /* Where the check would be on the active row — the two never coexist, since the account
    you are already on is the one row that cannot be armed. */
 .acct-row-cancel { flex-shrink: 0; color: var(--muted); }
@@ -1665,6 +1715,10 @@ html[dir="rtl"] .modal-sheet > .modal-eyebrow { letter-spacing: 0; }
   margin-top: 10px;
 }
 .season-card-actions button { flex: 1; min-width: 0; }
+/* THE YULE LOG CARD (sidepanel.js maybeShowYuleCard): the season card's shape, but it keeps
+   its dismiss X, so the right padding the X needs comes back. */
+.yule-card { padding-inline-end: 30px; }
+.yule-card-glyph { font-size: 15px; line-height: 1; }
 .switch-tip-x {
   position: absolute; top: 6px; right: 6px;
   background: none; border: none; padding: 2px;
@@ -3068,7 +3122,7 @@ a.notif-clickable:hover .notif-link { color: var(--lav); }
    second qualifies the first) — the row carries no vertical margin of its own, so
    stacked ones would sit flush. Matched to the row's own 9px gap. */
 .toggle-row + .toggle-row { margin-top: 9px; }
-/* Settings → Developer: the pretend date for the special editions. */
+/* The bug menu: the pretend date for the special editions. */
 .dev-date-row { display: flex; align-items: center; gap: 9px; margin-top: 9px; color: var(--text); font-size: 14px; }
 .dev-date-row input { width: auto; }
 /* A switch that only means something while the one above it is on. Indented by the
@@ -4244,6 +4298,35 @@ html[dir="rtl"] :is(input, textarea)[dir="auto"]:placeholder-shown { direction: 
 .embed-name { font-weight: 600; font-size: 12.5px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .embed-time { font-size: 11px; color: var(--muted); }
 .embed-body { font-size: 13px; line-height: 1.5; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* A QUOTED ARTICLE, BY ITS FACE (articleFace in composer-core.js): the cover, the title and
+   the summary. In the preview's card the cover runs across the top, as a reader's client
+   shows it; in the Quoting block (.is-compact) it is a thumbnail beside the words, because
+   the panel keeps that block short. The summary stops at three lines, or two beside a thumb. */
+.article-face { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.article-face-cover {
+  display: block; width: 100%; aspect-ratio: 1.91; object-fit: cover;
+  border-radius: 8px; border: 1px solid var(--border); background: var(--velvet-1, transparent);
+}
+.article-face-words { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.article-face-title {
+  font-family: var(--font-display); font-weight: 600; font-size: 15px; line-height: 1.3;
+  color: var(--text); overflow-wrap: anywhere;
+}
+.article-face-summary {
+  font-size: 12.5px; line-height: 1.45; color: var(--text-2); overflow-wrap: anywhere; white-space: normal;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden;
+}
+.article-face.is-compact { flex-direction: row; align-items: flex-start; gap: 10px; }
+.article-face.is-compact .article-face-cover { width: 96px; flex-shrink: 0; border-radius: 6px; }
+.article-face.is-compact .article-face-title { font-size: 13.5px; }
+.article-face.is-compact .article-face-summary { font-size: 12px; -webkit-line-clamp: 2; line-clamp: 2; color: var(--muted); }
+/* The block's clip and fade are for long text; an article's face is already short. */
+.reply-target.is-article .reply-target-body { max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }
+.compose-page .article-face.is-compact .article-face-cover { width: 132px; }
+.compose-page .article-face.is-compact .article-face-title { font-size: 16px; }
+.compose-page .article-face.is-compact .article-face-summary { font-size: 14px; }
+.compose-preview-lg .article-face-title { font-size: 19px; }
+.compose-preview-lg .article-face-summary { font-size: 15px; }
 .compose-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 4px; }
 /* An empty one is still a flex item: 14px of margin plus the gap on either side of it,
    which is 42px of nothing between the editor and the toolbar in the expanded composer.
@@ -4505,6 +4588,9 @@ body:not(.compose-page) .compose-thumb:has(.compose-thumb-move.left):has(.compos
 .compose-media-meme svg { width: 13px; height: 13px; }
 .compose-media-meme.has-meme { color: var(--lav); }
 .compose-media-meme:disabled { opacity: 0.4; cursor: default; }
+/* A linked picture being read for Memeify: held, and saying it is working. */
+.compose-thumb-meme.is-loading,
+.compose-media-meme.is-loading { opacity: 0.65; cursor: progress; }
 .compose-media-upload.is-busy { cursor: default; color: var(--lav); animation: compose-upload-pulse 1s ease-in-out infinite alternate; }
 @keyframes compose-upload-pulse { from { opacity: 1; } to { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .compose-media-upload.is-busy { animation: none; opacity: 0.6; } }
@@ -4638,18 +4724,20 @@ html.reduce-balance-motion .lf-tool.is-uploading::after { animation: none; }
 
    --compose-pane-h is the height Write, Preview and Saved drafts share. One variable
    rather than equal numbers, because the panes agreeing is the point: switching tabs
-   must not move the card. */
+   must not move the card. It is where the editor STARTS, and the editor grows as it is
+   written: at 340px a reply, with the note it answers above it, put Post a screen below
+   an empty box. */
 .compose-page {
   margin: 0; min-height: calc(100vh / var(--panel-zoom, 1));
   --compose-topbar-h: 47px;
-  --compose-pane-h: 340px;
+  --compose-pane-h: 220px;
 }
 /* SHORT SCREENS. The card is about 750px tall at rest, which is most of a laptop lid once
    the browser has taken its chrome, and the Post button ends up on the fold. Everything
-   here is padding and one pane height: 240px is still twice what the panel gives you,
-   which is the whole reason to be on this page. */
+   here is padding and one pane height: 160px is still more than the panel gives you,
+   and the editor grows from there. */
 @media (max-height: 820px) {
-  .compose-page { --compose-pane-h: 240px; }
+  .compose-page { --compose-pane-h: 160px; }
   .compose-body { padding: 16px 20px 24px; }
   .compose-sheet { gap: 11px; padding: 18px; }
 }
@@ -4809,16 +4897,39 @@ html.compose-booting .compose-brand { visibility: hidden; }
    down to the error line and the footer, which were the card's own children before. */
 .compose-dock-slot, .compose-dock { display: flex; flex-direction: column; gap: inherit; }
 .compose-dock-strip { display: none; }
-/* Floating, it is the card's bottom edge seen through the window: the card's surface and
-   border, open at the bottom, with its shadow cast upward over the note. */
+/* Floating, it is the card's bottom edge seen through the window: the card's border, open
+   at the bottom, with its shadow cast upward over the note. FROSTED: the card's surface
+   (copied by placeDock into --dock-bg-color and --dock-bg-image, since every theme draws
+   its own) is a translucent layer under the controls, and what scrolls beneath it is
+   blurred, so the note reads as passing under the bar rather than being cut off by it. */
 .compose-dock.is-docked {
   position: fixed; bottom: 0; z-index: 60;
   box-sizing: border-box; gap: 10px;
   padding: 12px 24px 14px;
-  background: var(--velvet-1);
+  background: transparent;
   border: 1px solid var(--border-strong); border-bottom: 0;
   border-radius: 18px 18px 0 0;
   box-shadow: var(--sheen), 0 -12px 32px rgba(0, 0, 0, 0.3);
+  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  backdrop-filter: blur(14px) saturate(1.3);
+}
+/* The surface, behind the controls (the docked bar is its own stacking context, so -1
+   stays inside it). */
+.compose-dock.is-docked::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  border-radius: inherit;
+  background-color: var(--dock-bg-color, var(--velvet-1));
+  background-image: var(--dock-bg-image, none);
+  opacity: 0.72;
+}
+/* Solid where the blur is missing or unwanted: a see-through bar with nothing blurred
+   behind it would lay the note's words under Post. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .compose-dock.is-docked::before { opacity: 1; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .compose-dock.is-docked { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .compose-dock.is-docked::before { opacity: 1; }
 }
 /* The setting is not something anyone reaches for mid-note; Post and the count are. */
 .compose-dock.is-docked .compose-default { display: none; }
@@ -4834,11 +4945,19 @@ html.compose-booting .compose-brand { visibility: hidden; }
   display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
   flex: 0 1 auto; min-width: 0;
 }
-/* Post's height, so the row is no taller than the footer it replaces. */
-.compose-dock.is-docked .compose-dock-tile { flex-basis: 44px; height: 44px; border-radius: min(8px, var(--dock-card-r, 8px)); }
+/* The Tools button at the start of the floating bar (compose.js buildToolbar): a tap scrolls
+   down to the toolbar row, so the bar is not bare before anything is attached. Post's height
+   and a square, like the pictures beside it. Only while floating: in place, the row is in sight. */
+.compose-dock-tools { display: none; }
+.compose-dock.is-docked .compose-dock-tools { display: inline-flex; flex: 0 0 44px; width: 44px; height: 44px; padding: 0; }
+/* Post's height, so the row is no taller than the footer it replaces. A width as well as a
+   basis: Firefox measures the strip by what is inside each picture, not by its basis. A
+   full-size picture counted at its natural width, so Post wrapped under it and the bar
+   was twice as tall. */
+.compose-dock.is-docked .compose-dock-tile { flex-basis: 44px; width: 44px; height: 44px; border-radius: min(8px, var(--dock-card-r, 8px)); }
 .compose-dock.is-docked .compose-dock-tile.is-quote { font-size: 26px; }
 .compose-dock-tile {
-  position: relative; flex: 0 0 56px; height: 56px;
+  position: relative; flex: 0 0 56px; width: 56px; height: 56px;
   display: grid; place-items: center; overflow: hidden; cursor: pointer;
   border-radius: 8px; border: 1px solid var(--border);
   background: var(--velvet-2); color: var(--muted);
@@ -4863,6 +4982,138 @@ html.compose-booting .compose-brand { visibility: hidden; }
 /* The close box takes the corner and the folder the slot beside it, 36px in. */
 .compose-sheet #compose-x { top: 24px; inset-inline-end: 26px; }
 .compose-sheet .compose-drafts-btn { top: 24px; inset-inline-end: 62px; }
+.compose-sheet .compose-popout { top: 24px; inset-inline-end: 62px; }
+.compose-sheet .compose-popout svg { width: 17px; height: 17px; display: block; }
+.compose-sheet.is-reviewing .compose-popout { display: none; }
+
+/* ---- Reply with Sidecar page overlay ----
+   reply-overlay.html mounted in a full-viewport transparent iframe over a web tab.
+   Per CSS Color Adjustment, Chromium forces an opaque canvas whenever an iframe's
+   used color-scheme differs from its inner document root's used color-scheme. Lock
+   both the outer iframe (content.js) and html.compose-overlay to light so the client
+   window behind the overlay stays visible in every Sidecar theme and on every site,
+   then restore each theme's color-scheme on .compose-sheet for native controls. */
+html.compose-overlay,
+html.compose-overlay[data-theme] {
+  color-scheme: light !important;
+}
+html.compose-overlay,
+html.compose-overlay body,
+html.compose-overlay body.compose-page {
+  background: transparent !important;
+  background-image: none !important;
+  min-height: 100vh;
+}
+html.compose-overlay::before,
+html.compose-overlay::after,
+html.compose-overlay body::before,
+html.compose-overlay body::after {
+  content: none !important;
+  display: none !important;
+}
+html.compose-overlay .compose-topbar,
+html.compose-overlay .compose-default,
+html.compose-overlay #compose-drafts-btn {
+  display: none !important;
+}
+html.compose-overlay .compose-body {
+  min-height: 100vh;
+  padding: 28px 20px 36px;
+  background: rgba(8, 6, 14, 0.34);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+html.compose-overlay.compose-booting .compose-body {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+html.compose-overlay .compose-sheet {
+  color-scheme: dark;
+  max-width: 680px;
+  --compose-pane-h: 150px;
+  box-shadow: var(--sheen), 0 24px 72px rgba(0, 0, 0, 0.52);
+  animation: sidecar-overlay-sheet-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+html.compose-overlay .note-media-wrap .note-media {
+  max-height: 180px;
+}
+html.compose-overlay:is(
+  [data-theme="aegean"],
+  [data-theme="bauhaus"],
+  [data-theme="ben-day"],
+  [data-theme="industria"],
+  [data-theme="mycelium"],
+  [data-theme="par-avion"],
+  [data-theme="phantom-bouquet"],
+  [data-theme="populuxe"],
+  [data-theme="turnstile"],
+  [data-theme="ukiyo-e"],
+  [data-theme="werkstatte"]
+) .compose-sheet {
+  color-scheme: light;
+}
+.compose-sheet.is-overlay-status > :not(.compose-overlay-status):not(.compose-x) { display: none !important; }
+html.compose-overlay .compose-overlay-status {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+html.compose-overlay .compose-overlay-status h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  padding-inline-end: 40px;
+}
+html.compose-overlay .compose-overlay-status .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+html.compose-overlay .compose-done {
+  padding: 36px 24px 32px;
+}
+html.compose-overlay .compose-done-actions {
+  margin-top: 12px;
+}
+html.compose-overlay .compose-done-open {
+  min-width: 112px;
+}
+html.compose-overlay .compose-done-links {
+  margin-top: 6px;
+  gap: 6px 20px;
+}
+html.compose-overlay .compose-done-timer {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+}
+html.compose-overlay .compose-done-check,
+html.compose-overlay .compose-done-copy {
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 12.5px;
+}
+html.compose-overlay .compose-done-check:hover,
+html.compose-overlay .compose-done-copy:hover {
+  color: var(--text);
+  opacity: 1;
+}
+html.compose-overlay .compose-done-copy.is-copied,
+html.compose-overlay .compose-done-copy.is-copied:hover {
+  color: var(--success);
+}
+@keyframes sidecar-overlay-sheet-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.compose-overlay .compose-sheet { animation: none; }
+}
+html.reduce-balance-motion.compose-overlay .compose-sheet { animation: none; }
 .compose-drafts-title { margin: 0 0 12px; }
 .compose-drafts-back { margin-top: 12px; }
 /* ---- Memeify editor modal ----
@@ -4888,20 +5139,21 @@ html.compose-booting .compose-brand { visibility: hidden; }
   line-height: 1.3;
 }
 .meme-mode-switch {
-  display: flex; align-items: stretch; gap: 4px;
+  display: flex; align-items: stretch; gap: 3px;
   padding: 3px; border-radius: 10px;
   background: var(--velvet-2); border: 1px solid var(--border);
 }
 .meme-mode-btn {
   flex: 1 1 auto; min-width: 0;
-  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  min-height: 30px; padding: 4px 8px; margin: 0;
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 30px; padding: 4px 6px; margin: 0;
   border-radius: 7px; border: 1px solid transparent;
   background: none; color: var(--muted);
-  font-family: inherit; font-size: 12px; font-weight: 600; white-space: nowrap;
+  font-family: inherit; font-size: 11.5px; font-weight: 600; white-space: nowrap;
   cursor: pointer; transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
-.meme-mode-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+.meme-mode-btn span { overflow: hidden; text-overflow: ellipsis; }
+.meme-mode-btn svg { width: 13.5px; height: 13.5px; flex-shrink: 0; }
 .meme-mode-btn:hover:not(:disabled) { color: var(--text); }
 .meme-mode-btn.is-active {
   background: var(--velvet-1); color: var(--text);
@@ -4909,6 +5161,10 @@ html.compose-booting .compose-brand { visibility: hidden; }
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
 }
 .meme-mode-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+@media (max-width: 360px) {
+  .meme-mode-btn { gap: 3px; padding: 4px 4px; font-size: 11px; }
+  .meme-mode-btn svg { width: 12.5px; height: 12.5px; }
+}
 /* Neutral dark framing behind the photo so bright pictures and white captions read clearly
    on light themes too, with 10px padding so box corner handles stay unclipped near edges. */
 .meme-stage-outer {
@@ -5186,6 +5442,16 @@ html.compose-booting .compose-brand { visibility: hidden; }
   font-variant-numeric: tabular-nums;
 }
 .meme-dim-readout.is-invalid { color: var(--red, #e5484d); font-weight: 600; }
+.meme-tone-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.meme-tone-btn { gap: 5px; padding: 0 8px; flex: 1 1 auto; min-width: 0; }
+.meme-tone-swatch {
+  width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.28);
+}
+.meme-color-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.meme-color-quick-btn { height: 30px; padding: 0 10px; }
+.meme-color-reset { margin-inline-start: auto; }
 .meme-size-presets { flex-wrap: wrap; }
 .meme-size-dims-row {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
@@ -5211,13 +5477,13 @@ html.compose-booting .compose-brand { visibility: hidden; }
 .meme-size-compress-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .meme-size-inline-group { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; }
 .meme-format-group { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
-.meme-quality-row { display: flex; align-items: center; gap: 8px; }
-.meme-quality-slider {
+.meme-quality-row, .meme-sat-row { display: flex; align-items: center; gap: 8px; }
+.meme-quality-slider, .meme-sat-slider {
   flex: 1 1 auto; min-width: 80px; margin: 0;
   accent-color: var(--lav); cursor: pointer;
 }
-.meme-quality-slider:disabled { opacity: 0.4; cursor: not-allowed; }
-.meme-quality-val {
+.meme-quality-slider:disabled, .meme-sat-slider:disabled { opacity: 0.4; cursor: not-allowed; }
+.meme-quality-val, .meme-sat-val {
   min-width: 34px; text-align: end;
   font-size: 12px; font-weight: 600; color: var(--text);
   font-variant-numeric: tabular-nums;
@@ -5511,6 +5777,9 @@ html.compose-booting .compose-brand { visibility: hidden; }
 /* An anchor, not a button, because it opens somewhere else. Dressed as the primary
    control because on this screen it is the only thing anyone came for. */
 .compose-done-open { text-decoration: none; padding: 10px 22px; }
+/* Write another and Open saved drafts: two quiet ways on, side by side, stacking when
+   the card is too narrow for both. */
+.compose-done-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 24px; }
 
 /* THE REVIEW WINDOW IS NOT THE EDITOR, so it does not want the editor's height. The pane
    inherits .countdown-preview's calc(42vh / var(--panel-zoom, 1)) cap, which on this page sits under a note written at
@@ -5523,6 +5792,7 @@ html.compose-booting .compose-brand { visibility: hidden; }
 .compose-countdown .preview-body { font-size: 15px; line-height: 1.5; }
 .compose-countdown .note-media { max-height: 160px; object-fit: contain; }
 .compose-countdown .note-embed { padding: 8px 10px; }
+.compose-countdown .article-face-cover { max-height: 160px; }
 /* And the ring is what the eye should land on, so it keeps its size while the rest gives
    way. The actions below it must never be the thing that scrolls out of reach. */
 .compose-countdown .countdown-wrap { flex-shrink: 0; }
@@ -6827,6 +7097,9 @@ html:has(#view-approval:not(.hidden)) .toasts {
   bottom: auto;
   top: 14px;
 }
+/* The full-size composer has no compose button to clear, so its toasts sit 24px off the
+   floor. A toast may pass over the dock for its few seconds; that is fine. */
+.compose-page .toasts { bottom: 24px; }
 .toast {
   display: flex;
   align-items: center;
@@ -6867,7 +7140,29 @@ html:has(#view-approval:not(.hidden)) .toasts {
 }
 .toast svg { width: 18px; height: 18px; flex-shrink: 0; }
 .toast span { overflow-wrap: anywhere; }
-.toast-success { background: linear-gradient(180deg, #176a44, #0f4a30); border-color: rgba(120, 230, 170, 0.4); color: #d7f7e6; }
+/* A PILL AS WIDE AS ITS WORDS, not a card the width of the panel: "Copied" covered 330px
+   of whatever was under it for one word. Centered in the stack; a long error still wraps,
+   at the stack's width. The mute-reason card shares the stack and keeps its own shape. */
+.toasts { align-items: center; }
+.toast:not(.mute-reason-offer):not(.settings-sync-notice) {
+  max-width: 100%;
+  padding: 7px 13px;
+  gap: 7px;
+  border-radius: 17px;
+  font-size: 12.5px;
+}
+.toast:not(.mute-reason-offer):not(.settings-sync-notice) svg { width: 14px; height: 14px; }
+.toast.mute-reason-offer,
+.toast.settings-sync-notice { align-self: stretch; }
+/* SUCCESS IN THE THEME'S OWN PRIMARY, the fill and ink its primary buttons and lit chips
+   already use, so the contrast is the theme's own and nothing new is picked. A theme whose
+   primary reads as red would make "done" look like an error: it sets --toast-ok-fill and
+   --toast-ok-ink to an alternate of its own. */
+.toast-success {
+  background: var(--toast-ok-fill, var(--accent-fill, var(--gold)));
+  color: var(--toast-ok-ink, var(--chip-ink, var(--btn-primary-text, #1a0d33)));
+  border-color: transparent;
+}
 .toast-error { background: linear-gradient(180deg, #7e2233, #531320); border-color: rgba(240, 86, 107, 0.5); color: #ffd9df; }
 /* A payment still going. Deliberately not green: it is neither a success nor a failure,
    and reading it as either is the whole thing this is here to stop. The panel's own
@@ -7076,6 +7371,15 @@ html:has(#view-approval:not(.hidden)) .toasts {
   background: rgba(var(--border-rgb), 0.08); border-color: var(--border);
   color: var(--muted);
 }
+/* NIP-98 HTTP auth (kind 27235): destination summary with an optional calm line when
+   the request goes to a different origin than the asking page. Mirrors prompt.html. */
+.http-auth-summary {
+  margin-top: 8px; padding: 9px 10px; border-radius: 8px;
+  background: rgba(var(--well-rgb), 0.6); border: 1px solid var(--border);
+  text-align: start; overflow-wrap: anywhere;
+}
+.http-auth-dest { font-size: 13px; line-height: 1.45; color: var(--text); font-weight: 500; }
+.http-auth-origin { margin-top: 4px; font-size: 12px; line-height: 1.45; color: var(--muted); }
 /* Destructive replaceable overwrite (follow list / mute list / profile fields about to
    be erased). Louder than .kind-warn — that one says "unusual kind", this says "you are
    about to lose data you already have" — but set as an editorial aside rather than a
@@ -8128,13 +8432,16 @@ html.reduce-balance-motion .peek-bolt.zapping { animation: none; }
    this form is for, and a third filled control beside Send would compete with it.
    Its own row, because it has words — an inline slot in a 300px sheet is the mistake
    this panel keeps making. Absent, not disabled, when there is nothing to save. */
-.zap-save-default {
+.zap-save-default,
+.zap-save-msg {
   display: block; width: 100%; text-align: start;
   background: none; border: none; padding: 6px 0 0;
   font-family: var(--font-ui); font-size: 12px; font-weight: 600;
   color: var(--lav); cursor: pointer;
 }
-.zap-save-default:hover { color: var(--gold); text-decoration: underline; }
+.zap-save-default:hover,
+.zap-save-msg:hover { color: var(--gold); text-decoration: underline; }
+.zap-save-msg { padding: 2px 0 4px; }
 /* In the profile and stream zap card, which is centered, the line keeps its place while empty.
    Taking it away and bringing it back changed the card's height with every digit typed. */
 .peek-zap .zap-save-default.hidden { display: block !important; visibility: hidden; pointer-events: none; }
@@ -8592,7 +8899,13 @@ button.poll-bar-head {
 .dev-controls-section .hint { margin: 6px 0 0; }
 /* The hint carries no bottom margin, so a button after it needs its own gap. */
 .dev-controls-section .hint + button { margin-top: 12px; }
-.dev-log-section { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-top: 12px; }
+.modal-overlay:has(> .modal.dev-tools-sheet) { padding: 0; }
+.modal.modal-sheet.dev-tools-sheet { max-width: none; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
+/* Room at the end for the bug badge, which floats over the panel's bottom-left corner. */
+.dev-tools-scroll { flex: 1; min-height: 0; overflow-y: auto; margin-inline: -22px; padding-inline: 22px; padding-bottom: 56px; }
+.dev-log-section { display: flex; flex-direction: column; padding-top: 12px; }
+/* Inside the sheet's one scroller, the log keeps a window of its own rather than growing. */
+.dev-log-section .notif-scroll { flex: none; height: 320px; }
 /* The log borrows the bell's scroller, which bleeds to the sheet's bottom edge with a
    negative bottom margin because there it is the last thing in the sheet. Here Clear and
    Copy follow it, and that margin pulled them up over the last log row. */
@@ -8966,6 +9279,14 @@ a.thread-anc:hover { background: var(--hover-soft); color: var(--text); }
 .lf-field, .lf-group { display: flex; flex-direction: column; gap: 6px; }
 .lf-label { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.03em; }
 .lf-hint { color: var(--faint); font-size: 11.5px; }
+/* A published article open to edit: one quiet line over the form, saying Publish replaces it. */
+.lf-edit-note { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; border-radius: 10px; background: var(--mention-bg); color: var(--text-2); font-size: 13px; }
+.lf-edit-text { flex: 1; min-width: 0; margin: 0; }
+/* The address to copy: an icon button that keeps its size while the sentence wraps. */
+.lf-edit-copy { flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); cursor: pointer; }
+.lf-edit-copy:hover { background: var(--border); }
+.lf-edit-copy svg { width: 15px; height: 15px; }
+.lf-edit-note.hidden { display: none; }
 /* The title is the headline, not a form field: no box until it has focus. It is set in
    Playfair Display in every theme rather than the theme's display face: most of those are
    drawn for a word or two (Cast Iron's is hollow, Ben Day's a comic shout), and a title
@@ -9072,15 +9393,15 @@ a.thread-anc:hover { background: var(--hover-soft); color: var(--text); }
 /* A recipe is the form; the note editor and its attachments step aside. */
 /* Outside the Note tab, everything that belongs to the note steps aside, untouched: its
    editor, Write / Preview, attachments, the toolbar row and the drafts pane. */
-.compose-sheet:not([data-mode="note"]) #compose-slot,
-.compose-sheet:not([data-mode="note"]) #compose-tabs,
-.compose-sheet:not([data-mode="note"]) #compose-preview,
-.compose-sheet:not([data-mode="note"]) #compose-thumbs,
-.compose-sheet:not([data-mode="note"]) #compose-actions,
-.compose-sheet:not([data-mode="note"]) .poll-editor,
-.compose-sheet:not([data-mode="note"]) .compose-media-note:not(.lf-links),
+.compose-sheet[data-mode]:not([data-mode="note"]) #compose-slot,
+.compose-sheet[data-mode]:not([data-mode="note"]) #compose-tabs,
+.compose-sheet[data-mode]:not([data-mode="note"]) #compose-preview,
+.compose-sheet[data-mode]:not([data-mode="note"]) #compose-thumbs,
+.compose-sheet[data-mode]:not([data-mode="note"]) #compose-actions,
+.compose-sheet[data-mode]:not([data-mode="note"]) .poll-editor,
+.compose-sheet[data-mode]:not([data-mode="note"]) .compose-media-note:not(.lf-links),
 /* The note's ALT row only: the article's and the recipe's own rows sit inside their forms. */
-.compose-sheet:not([data-mode="note"]) .compose-alt-row:not(.lf-form .compose-alt-row) { display: none; }
+.compose-sheet[data-mode]:not([data-mode="note"]) .compose-alt-row:not(.lf-form .compose-alt-row) { display: none; }
 @media (max-width: 560px) { .lf-details { grid-template-columns: 1fr; } }
 /* The article's word count stands in for the note's character count, and a recipe's
    "Still needed" line for both, each taking the count's place before Post. */
@@ -9253,8 +9574,39 @@ a.thread-anc:hover { background: var(--hover-soft); color: var(--text); }
     opacity var(--modal-close-dur) var(--modal-ease);
 }
 @media (prefers-reduced-motion: reduce) {
-  .toast.mute-reason-offer { transition: none !important; }
+  .toast.mute-reason-offer,
+  .toast.settings-sync-notice { transition: none !important; }
 }
+.toast.settings-sync-notice {
+  flex-direction: column; align-items: stretch; gap: 6px; cursor: default;
+  background: linear-gradient(160deg, var(--velvet-1), var(--velvet-2));
+  border-color: var(--border-strong);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  padding: 12px 14px;
+  font-weight: 500;
+  transform-origin: bottom center;
+  transform: scale(var(--modal-scale));
+  opacity: 0;
+  filter: none;
+  transition:
+    transform var(--modal-open-dur) var(--modal-ease),
+    opacity var(--modal-open-dur) var(--modal-ease);
+}
+.toast.settings-sync-notice.show { transform: scale(1); opacity: 1; filter: none; }
+.toast.settings-sync-notice.is-closing {
+  transform: scale(var(--modal-scale-close));
+  opacity: 0;
+  transition:
+    transform var(--modal-close-dur) var(--modal-ease),
+    opacity var(--modal-close-dur) var(--modal-ease);
+}
+.settings-sync-notice-head { display: flex; align-items: center; gap: 8px; }
+.settings-sync-notice-head > svg { width: 16px; height: 16px; color: var(--lav); flex-shrink: 0; }
+.settings-sync-notice-title { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; }
+.settings-sync-notice-body { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.settings-sync-notice-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+.settings-sync-notice-actions button { padding: 5px 10px; font-size: 12px; }
 .mute-reason-head { display: flex; align-items: center; gap: 10px; }
 .mute-reason-head > svg { color: var(--lav); }
 .mute-reason-title { flex: 1; min-width: 0; }
@@ -9339,3 +9691,27 @@ a.thread-anc:hover { background: var(--hover-soft); color: var(--text); }
 
 /* Reply with Sidecar, while the post is looked for: the reply block's frame, holding one line. */
 .reply-target.reply-loading .reply-target-body { color: var(--muted); }
+
+/* ---- Recovery words from the dice page (diceWordsModal in sidepanel.js) ----
+   Two columns, numbered, in reading order down the first column and then the second, the
+   way a recovery card is laid out, so the numbers are what keeps the order. Monospace and
+   plain: these are copied onto paper by hand. Not dir="auto": the words are BIP-39's
+   English list, whatever the interface language. */
+.recovery-words {
+  list-style: none; counter-reset: rw; margin: 4px 0 2px; padding: 10px 12px;
+  display: grid; grid-auto-flow: column; grid-template-rows: repeat(12, auto); grid-template-columns: 1fr 1fr;
+  column-gap: 14px; row-gap: 3px; direction: ltr;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--input-bg, rgba(0, 0, 0, 0.15));
+}
+.recovery-words li { counter-increment: rw; display: flex; gap: 6px; align-items: baseline; font-family: var(--font-mono); font-size: 13px; color: var(--text); }
+.recovery-words li::before { content: counter(rw); min-width: 1.6em; text-align: end; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+/* The import sheet's recovery-words field and the link that swaps it in for the key. */
+.words-field { width: 100%; box-sizing: border-box; resize: vertical; min-height: 84px; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; }
+.import-mode-link { background: none; border: none; padding: 2px 0; margin: 0 auto; cursor: pointer; }
+/* The one caution under the words: they are BIP-39 words, so a Bitcoin wallet would take
+   them, and the key they make lives in a browser. */
+.recovery-words-note { display: flex; gap: 8px; align-items: flex-start; margin: 2px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--warn, var(--muted)); text-wrap: pretty; }
+.recovery-words-intro { text-wrap: pretty; }
+/* Print a card, then its two choices, each a full-width button of its own. */
+.recovery-print { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.recovery-words-note svg { width: 15px; height: 15px; flex-shrink: 0; margin-top: 2px; }

@@ -197,6 +197,8 @@ window.SidecarCore = (function () {
     // NOTICE), for the same reason as the highlighter. Feather has no pair.
     eyeglass: '<path d="M8 4h-2l-3 10v2.5"></path><path d="M16 4h2l3 10v2.5"></path><path d="M10 16l4 0"></path><path d="M14 16.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0"></path><path d="M3 16.5a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0"></path>',
     highlighter: '<path d="M3 19h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"></path><path d="M12.5 5.5l4 4"></path><path d="M4.5 13.5l4 4"></path><path d="M21 15v4h-8l4 -4l4 0"></path>',
+    // A die showing five. Each pip is a one-unit circle, which the 2-unit stroke fills.
+    dice: '<rect x="3" y="3" width="18" height="18" rx="3"></rect><circle cx="8" cy="8" r="1"></circle><circle cx="16" cy="8" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="8" cy="16" r="1"></circle><circle cx="16" cy="16" r="1"></circle>',
   };
 
   // Icons that are SOLID shapes rather than strokes.
@@ -2566,7 +2568,7 @@ window.SidecarCore = (function () {
     throw lastError || new Error(t('All Blossom servers failed'));
   }
 
-  // Every upload decision, in the console and, in an unpacked build, in Settings → Developer →
+  // Every upload decision, in the console and, in an unpacked build, in the bug menu's
   // Debug log, which keeps it across the panel closing. The console was the only record, so
   // finding out why a file went to nostr.build meant opening developer tools at the right
   // moment. Server, status, the server's reason, file type and size: never the file or a key.
@@ -3097,9 +3099,84 @@ window.SidecarCore = (function () {
     if (!file.type.startsWith('image/') || typeof createImageBitmap !== 'function') return;
     try {
       const bmp = await createImageBitmap(file);
-      if (bmp.width > 0 && bmp.height > 0) info.dim = bmp.width + 'x' + bmp.height;
+      if (bmp.width > 0 && bmp.height > 0) {
+        info.dim = bmp.width + 'x' + bmp.height;
+        const bh = blurhashOfBitmap(bmp);
+        if (bh) info.blurhash = bh;
+      }
       bmp.close();
     } catch (_) {}
+  }
+
+  // A BLURRED STAND-IN WHILE THE PICTURE LOADS. Other clients paint the imeta tag's blurhash
+  // in the picture's box until the file arrives, instead of an empty gray rectangle. Read
+  // from the same bitmap as the size, so it describes the bytes that went up. The picture
+  // is drawn down to at most 32 pixels a side first: the hash keeps only a dozen colors,
+  // and summing a full-size photo for them would take seconds for nothing.
+  function blurhashOfBitmap(bmp) {
+    if (typeof OffscreenCanvas !== 'function') return '';
+    try {
+      const s = Math.min(1, 32 / Math.max(bmp.width, bmp.height));
+      const w = Math.max(1, Math.round(bmp.width * s));
+      const h = Math.max(1, Math.round(bmp.height * s));
+      const ctx = new OffscreenCanvas(w, h).getContext('2d');
+      ctx.drawImage(bmp, 0, 0, w, h);
+      const px = ctx.getImageData(0, 0, w, h).data;
+      // Four by three across a wide picture, three by four down a tall one.
+      return w >= h ? encodeBlurhash(px, w, h, 4, 3) : encodeBlurhash(px, w, h, 3, 4);
+    } catch (_) { return ''; }
+  }
+
+  // The blurhash encoding (blurha.sh): a cosine transform of the picture's linear-light
+  // colors, quantized and written in base 83. `px` is RGBA, row by row, `w` by `h`.
+  function validBlurhash(s) {
+    if (typeof s !== 'string' || !/^[0-9A-Za-z#$%*+,\-.:;=?@[\]^_{|}~]{6,}$/.test(s)) return false;
+    const n = B83.indexOf(s[0]);
+    return s.length === 4 + 2 * ((n % 9) + 1) * (Math.floor(n / 9) + 1);
+  }
+  const B83 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz#$%*+,-.:;=?@[]^_{|}~';
+  function encodeBlurhash(px, w, h, cx, cy) {
+    const b83 = (v, n) => { let o = ''; for (let i = 1; i <= n; i++) o += B83[Math.floor(v / 83 ** (n - i)) % 83]; return o; };
+    const lin = (v) => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    const srgb = (v) => {
+      v = Math.max(0, Math.min(1, v));
+      return v <= 0.0031308 ? Math.trunc(v * 12.92 * 255 + 0.5) : Math.trunc((1.055 * v ** (1 / 2.4) - 0.055) * 255 + 0.5);
+    };
+    const signPow = (v, e) => Math.sign(v) * Math.abs(v) ** e;
+    const L = new Array(w * h * 3);
+    for (let i = 0; i < w * h; i++) {
+      L[i * 3] = lin(px[i * 4]); L[i * 3 + 1] = lin(px[i * 4 + 1]); L[i * 3 + 2] = lin(px[i * 4 + 2]);
+    }
+    const f = [];
+    for (let j = 0; j < cy; j++) {
+      for (let i = 0; i < cx; i++) {
+        const norm = i === 0 && j === 0 ? 1 : 2;
+        let r = 0, g = 0, b = 0;
+        for (let y = 0; y < h; y++) {
+          const cyb = Math.cos(Math.PI * j * y / h);
+          for (let x = 0; x < w; x++) {
+            const basis = Math.cos(Math.PI * i * x / w) * cyb;
+            const k = (y * w + x) * 3;
+            r += basis * L[k]; g += basis * L[k + 1]; b += basis * L[k + 2];
+          }
+        }
+        const sc = norm / (w * h);
+        f.push([r * sc, g * sc, b * sc]);
+      }
+    }
+    const [dc, ...ac] = f;
+    let out = b83(cx - 1 + (cy - 1) * 9, 1);
+    let max = 1;
+    if (ac.length) {
+      const actual = Math.max(...ac.map((c) => Math.max(Math.abs(c[0]), Math.abs(c[1]), Math.abs(c[2]))));
+      const q = Math.max(0, Math.min(82, Math.floor(actual * 166 - 0.5)));
+      max = (q + 1) / 166;
+      out += b83(q, 1);
+    } else out += b83(0, 1);
+    out += b83((srgb(dc[0]) << 16) + (srgb(dc[1]) << 8) + srgb(dc[2]), 4);
+    const qa = (v) => Math.max(0, Math.min(18, Math.floor(signPow(v / max, 0.5) * 9 + 9.5)));
+    for (const c of ac) out += b83(qa(c[0]) * 361 + qa(c[1]) * 19 + qa(c[2]), 2);
+    return out;
   }
 
   // ---- pictures kept in this browser until the post goes out ----
@@ -3192,7 +3269,7 @@ window.SidecarCore = (function () {
     }
     async function markUploaded(id, info) {
       const at = now();
-      await backend.put({ id, url: info.url, mime: info.mime || '', x: info.x || '', dim: info.dim || '', uploadedAt: at, createdAt: at });
+      await backend.put({ id, url: info.url, mime: info.mime || '', x: info.x || '', dim: info.dim || '', blurhash: info.blurhash || '', uploadedAt: at, createdAt: at });
     }
     // Non-destructive Memeify edit: keeps the untouched original blob beside the rendered
     // meme blob and overlay state so reopening Memeify always edits the clean photo, and
@@ -3259,6 +3336,109 @@ window.SidecarCore = (function () {
   const isMemeableSlot = (m) => isStagedSlot(m) && !m.isVideo && MEME_TYPES.has(m.mime);
   function hasStaged(media) { return (media || []).some(isStagedSlot); }
 
+  // MEMEIFY ON A PICTURE THAT IS ONLY A LINK: a pasted image URL, a GIF from the picker, a
+  // picture already uploaded. The link itself never changes; its bytes are read when
+  // Memeify is asked for, and only an Apply with edits turns the slot into a staged picture
+  // (the edited copy goes up at Post, under the author's own server). Videos and quotes stay
+  // out, as they do for staged pictures.
+  const isRemoteMemeableSlot = (m) => !!(m && !m.localId && !m.quote && !m.isVideo
+    && typeof m.url === 'string' && /^https?:\/\//i.test(m.url) && !urlIsVideo(m.url));
+  const MAX_REMOTE_IMAGE_BYTES = 25 * 1024 * 1024;
+
+  // What the bytes say they are, never what the server said: the four types Memeify edits,
+  // and '' for anything else (SVG, HTML, AVIF, HEIC, a video, a truncated file).
+  function sniffImageMime(bytes) {
+    const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+    const at = (i, ...xs) => xs.every((x, k) => b[i + k] === x);
+    if (b.length >= 3 && at(0, 0xFF, 0xD8, 0xFF)) return 'image/jpeg';
+    if (b.length >= 8 && at(0, 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)) return 'image/png';
+    if (b.length >= 6 && (at(0, 0x47, 0x49, 0x46, 0x38, 0x37, 0x61) || at(0, 0x47, 0x49, 0x46, 0x38, 0x39, 0x61))) return 'image/gif';
+    if (b.length >= 12 && at(0, 0x52, 0x49, 0x46, 0x46) && at(8, 0x57, 0x45, 0x42, 0x50)) return 'image/webp';
+    return '';
+  }
+
+  // A file name for a picture read from a link: the last part of its path, its extension
+  // matched to what the bytes are, and nothing a file system or a screen reader trips on.
+  function filenameFromUrl(url, mime) {
+    let last = '';
+    try { last = decodeURIComponent(new URL(url).pathname.split('/').pop() || ''); } catch (_) {}
+    const stem = last.replace(/\.[^.]*$/, '').replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, '').trim().slice(0, 80) || 'image';
+    return stem + (EXT_FOR_TYPE[mime] || '.jpg');
+  }
+
+  // The address is someone else's choice, and this page can read any https host, so it
+  // gets the same guard the other fetches of chosen addresses do: http(s) only, no
+  // credentials in it, no private, loopback or single-label host (private-host.js, loaded
+  // before this file; without it nothing is fetched). Returns the parsed URL or throws.
+  function remoteImageUrl(raw) {
+    let u;
+    try { u = new URL(raw); } catch (_) { throw new Error(t('Only http(s) image URLs can be edited.')); }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') throw new Error(t('Only http(s) image URLs can be edited.'));
+    const root = typeof self !== 'undefined' ? self : globalThis;
+    const PH = root.SidecarPrivateHost;
+    const host = u.hostname;
+    if (u.username || u.password || !PH || PH.isPrivateHostname(host) || (!host.includes('.') && !host.includes(':'))) {
+      throw new Error(t('Could not load this image for editing.'));
+    }
+    return u;
+  }
+
+  // THE PICTURE BEHIND A LINK, READ FOR EDITING: no cookies and no referrer go with it, a
+  // redirect is followed but must land on a host the guard allows (a fetch cannot show
+  // the hops in between, so the last one is checked, as the link previews do), at most
+  // 25 MB is read, and the bytes must be one of the four types Memeify edits. Resolves
+  // with a File named for the link.
+  async function fetchRemoteImageForMemeify(url, { fetch: f, maxBytes = MAX_REMOTE_IMAGE_BYTES, timeoutMs = 20000 } = {}) {
+    const u = remoteImageUrl(url);
+    const doFetch = f || ((typeof self !== 'undefined' ? self : globalThis).fetch);
+    const loadFail = () => new Error(t('Could not load this image for editing.'));
+    const tooBig = () => new Error(t('Image is too large to edit (max 25 MB).'));
+    let res;
+    try {
+      res = await doFetch(u.href, {
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
+        redirect: 'follow',
+        cache: 'no-store',
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(timeoutMs) : undefined,
+      });
+    } catch (_) {
+      throw loadFail();
+    }
+    if (!res || !res.ok) throw loadFail();
+    if (res.url) remoteImageUrl(res.url); // landed somewhere the guard refuses: throws
+    const declared = Number(res.headers && res.headers.get && res.headers.get('content-length'));
+    if (Number.isFinite(declared) && declared > maxBytes) throw tooBig();
+    const chunks = [];
+    let total = 0;
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      for (;;) {
+        let step;
+        try { step = await reader.read(); } catch (_) { throw loadFail(); }
+        if (step.done) break;
+        total += step.value.byteLength;
+        if (total > maxBytes) {
+          try { await reader.cancel(); } catch (_) {}
+          throw tooBig();
+        }
+        chunks.push(step.value);
+      }
+    } else {
+      let buf;
+      try { buf = new Uint8Array(await res.arrayBuffer()); } catch (_) { throw loadFail(); }
+      if (buf.byteLength > maxBytes) throw tooBig();
+      chunks.push(buf);
+      total = buf.byteLength;
+    }
+    const bytes = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) { bytes.set(c, off); off += c.byteLength; }
+    const mime = sniffImageMime(bytes.subarray(0, 16));
+    if (!mime) throw new Error(t('Only JPEG, PNG, WebP, and GIF images can be edited.'));
+    return new File([bytes], filenameFromUrl(u.href, mime), { type: mime });
+  }
+
   // Every localId a set of saved drafts points at: the drafts store's values, each slot of
   // each, whatever account or kind of slot it is (note, reply, poll, set aside).
   function stagedIdsIn(drafts) {
@@ -3276,10 +3456,12 @@ window.SidecarCore = (function () {
     if (info.mime) m.mime = info.mime;
     if (info.x) m.x = info.x; else delete m.x;
     if (info.dim) m.dim = info.dim;
+    if (info.blurhash) m.blurhash = info.blurhash; else delete m.blurhash;
     delete m.localId;
     delete m.name;
     delete m.memed;
     delete m.memeRev;
+    delete m.sourceUrl;
   }
 
   // The staged slots whose picture is not in this browser any more (another profile's
@@ -3317,7 +3499,7 @@ window.SidecarCore = (function () {
       }
       let info;
       if (rec.url) {
-        info = { url: rec.url, mime: rec.mime, x: rec.x, dim: rec.dim };
+        info = { url: rec.url, mime: rec.mime, x: rec.x, dim: rec.dim, blurhash: rec.blurhash };
       } else {
         const blob = rec.blob;
         const file = typeof File === 'function' && blob instanceof File ? blob
@@ -3326,7 +3508,7 @@ window.SidecarCore = (function () {
         let url;
         try { url = await upload(file, got); } catch (e) { if (e) e.uploadFailed = true; throw e; }
         if (!url) { const e = new Error(t('Upload returned no URL')); e.uploadFailed = true; throw e; }
-        info = { url, mime: got.mime || rec.mime, x: got.x, dim: got.dim || rec.dim };
+        info = { url, mime: got.mime || rec.mime, x: got.x, dim: got.dim || rec.dim, blurhash: got.blurhash };
         try { await store.markUploaded(id, info); } catch (_) {}
       }
       applyUploaded(m, info);
@@ -3613,6 +3795,162 @@ window.SidecarCore = (function () {
     revokeStagedSrc(m.localId);
     return restored;
   }
+  // A REMOTE PICTURE IN MEMEIFY, from the moment it is asked for to Apply or Reset. Shared
+  // by both composers so they cannot drift. The link's bytes are read with its buttons busy
+  // (remoteMemeLoads, by URL, painted on every button that edits it), and prepared the way
+  // a staged picture is (metadata stripped, a large photo drawn smaller), so what Memeify
+  // edits is what would be kept. Nothing is stored and the slot is untouched until Apply
+  // with edits: then the prepared original is kept in this browser, the edited copy saved
+  // beside it, and the slot replaced by that staged picture, its description kept and
+  // `sourceUrl` remembering the link. Cancel, or Apply with nothing changed, leaves the link
+  // as it was. `getMedia()` is the draft's list, read again after every wait, since the
+  // picture may have been removed or the draft switched meanwhile; `onChange()` repaints.
+  const remoteMemeLoads = new Set();
+  function isRemoteMemeLoading(url) { return !!(url && remoteMemeLoads.has(url)); }
+  function paintRemoteMemeLoading(url, on) {
+    if (typeof document === 'undefined') return;
+    for (const b of document.querySelectorAll('.compose-thumb-meme[data-meme-url], .compose-media-meme[data-meme-url]')) {
+      if (b.dataset.memeUrl !== url) continue;
+      b.classList.toggle('is-loading', on);
+      b.disabled = on;
+      if (on) b.setAttribute('aria-busy', 'true'); else b.removeAttribute('aria-busy');
+    }
+  }
+  // Marks a Memeify button built for a link, busy from the start when its picture is
+  // still being read (the strip repainted meanwhile).
+  function markRemoteMemeButton(btn, url) {
+    btn.dataset.memeUrl = url;
+    if (isRemoteMemeLoading(url)) {
+      btn.classList.add('is-loading');
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+    }
+    return btn;
+  }
+  // The staged picture an Apply makes of a link. With no store to keep it in, the edited
+  // copy goes up now instead and the slot becomes its link: the edit, never the original.
+  async function stageRemoteMeme(m, prepared, rendered, forPubkey) {
+    let dim = '';
+    if (typeof createImageBitmap === 'function') {
+      try {
+        const bmp = await createImageBitmap(prepared);
+        if (bmp.width > 0 && bmp.height > 0) dim = bmp.width + 'x' + bmp.height;
+        bmp.close();
+      } catch (_) {}
+    }
+    const keepAlt = (slot) => (m.alt ? Object.assign(slot, { alt: m.alt }) : slot);
+    let localId;
+    try {
+      localId = await stagedStore().add(prepared, { dim });
+    } catch (e) {
+      uploadLog('warn', 'could not keep the edited picture in this browser; uploading it now', { error: String((e && e.message) || e) });
+      const mime = rendered.mime || rendered.blob.type || prepared.type;
+      const file = new File([rendered.blob], filenameFromUrl(m.url, mime), { type: mime });
+      const info = {};
+      const url = await uploadPrepared(file, forPubkey || deps.activePubkey(), { info });
+      return keepAlt({ url, isVideo: false, ...info });
+    }
+    const slot = { localId, isVideo: false, mime: prepared.type, name: String(prepared.name || '').slice(0, 200), sourceUrl: m.url };
+    if (dim) slot.dim = dim;
+    keepAlt(slot);
+    if (!(await saveStagedMeme(slot, rendered))) {
+      try { await stagedStore().remove(localId); } catch (_) {}
+      throw new Error(t('Could not render the meme image.'));
+    }
+    return slot;
+  }
+  // RESET ON A LINK THAT WAS MEMEIFIED: the copy kept in this browser goes, and the slot is
+  // the link again, its description kept. Nothing is uploaded.
+  async function revertRemoteMeme(m, media) {
+    const idx = (media || []).indexOf(m);
+    const back = { url: m.sourceUrl, isVideo: false };
+    if (m.alt) back.alt = m.alt;
+    await discardStaged([m]);
+    if (idx >= 0) media.splice(idx, 1, back);
+    return back;
+  }
+  async function openRemoteMemeify(m, { getMedia, forPubkey, onChange } = {}) {
+    const SM = typeof window !== 'undefined' ? window.SidecarMemeify : null;
+    if (!SM || !isRemoteMemeableSlot(m) || remoteMemeLoads.has(m.url)) return;
+    const url = m.url;
+    remoteMemeLoads.add(url);
+    paintRemoteMemeLoading(url, true);
+    let prepared;
+    try {
+      // The page says how links are read (Sidecar's pages: fetchRemoteImageForMemeify; a site
+      // embedding the composer: its own, a same-origin proxy where it has no host
+      // permission). The bytes are checked here either way.
+      const fetched = deps && typeof deps.fetchRemoteImage === 'function'
+        ? await deps.fetchRemoteImage(url)
+        : await fetchRemoteImageForMemeify(url);
+      const head = new Uint8Array(await fetched.slice(0, 16).arrayBuffer());
+      const mime = sniffImageMime(head);
+      if (!mime) throw new Error(t('Only JPEG, PNG, WebP, and GIF images can be edited.'));
+      if (fetched.size > MAX_REMOTE_IMAGE_BYTES) throw new Error(t('Image is too large to edit (max 25 MB).'));
+      const typed = fetched.type === mime && fetched.name ? fetched : new File([fetched], filenameFromUrl(url, mime), { type: mime });
+      prepared = await prepareMedia(typed, { downscale: true });
+    } finally {
+      remoteMemeLoads.delete(url);
+      paintRemoteMemeLoading(url, false);
+    }
+    if (!(getMedia() || []).includes(m)) return; // removed, or another draft, while it loaded
+    await SM.open({
+      blob: prepared,
+      mime: prepared.type,
+      name: prepared.name,
+      meme: null,
+      onApply: async (rendered) => {
+        const media = getMedia() || [];
+        if (!media.includes(m)) return;
+        const slot = await stageRemoteMeme(m, prepared, rendered, typeof forPubkey === 'function' ? forPubkey() : forPubkey);
+        const idx = media.indexOf(m);
+        if (idx < 0) { await discardStaged([slot]); return; }
+        media.splice(idx, 1, slot);
+        if (onChange) onChange(slot);
+      },
+    });
+  }
+  // A Memeify button's whole job, for either kind of slot: a staged picture opens on its
+  // kept original (and Reset on one that began as a link makes it that link again), a link
+  // is read first. `ui` is the page's: { getMedia, forPubkey, onChange, onError, closeAlt }.
+  async function memeifySlot(m, ui) {
+    const SM = typeof window !== 'undefined' ? window.SidecarMemeify : null;
+    if (!m || !SM) return;
+    const u = ui || {};
+    try {
+      if (isRemoteMemeableSlot(m)) {
+        if (u.closeAlt) u.closeAlt();
+        await openRemoteMemeify(m, u);
+        return;
+      }
+      if (!isMemeableSlot(m) || isStagedUploading(m.localId)) return;
+      if (u.closeAlt) u.closeAlt();
+      const data = await readStagedMeme(m);
+      if (!data) {
+        if (u.onError) u.onError(t('This picture is no longer saved in this browser. Remove it, or add it again.'));
+        if (u.onChange) u.onChange(null);
+        return;
+      }
+      await SM.open({
+        ...data,
+        onApply: async (rendered) => {
+          await saveStagedMeme(m, rendered);
+          if (u.onChange) u.onChange(m);
+        },
+        onReset: async () => {
+          if (m.sourceUrl) {
+            const back = await revertRemoteMeme(m, u.getMedia ? u.getMedia() : null);
+            if (u.onChange) u.onChange(back);
+            return;
+          }
+          await clearStagedMeme(m);
+          if (u.onChange) u.onChange(m);
+        },
+      });
+    } catch (e) {
+      if (u.onError) u.onError(e && e.message ? e.message : t('Could not decode the image.'));
+    }
+  }
   async function finalizeMedia(media, forPubkey, { onProgress } = {}) {
     // A picture already going up from its row lands first; a failed one is tried again here.
     await Promise.allSettled([...uploadsNow.values()]);
@@ -3678,11 +4016,15 @@ window.SidecarCore = (function () {
       && (!extra.as || extra.m.toLowerCase().startsWith(extra.as + '/')) ? extra.m.toLowerCase() : '';
     const x = extra && /^[0-9a-f]{64}$/.test(extra.x || '') ? extra.x : '';
     const dim = extra && /^[1-9]\d{0,4}x[1-9]\d{0,4}$/.test(extra.dim || '') ? extra.dim : '';
+    // A blurhash is base 83 and its length is fixed by its first character (blurha.sh);
+    // anything else is left out rather than handed to another client's decoder.
+    const bh = extra && extra.as === 'image' && validBlurhash(extra.blurhash) ? extra.blurhash : '';
     if (!url || !(cleaned || mime || x || dim)) return null;
     const tag = ['imeta', 'url ' + url];
     if (mime) tag.push('m ' + mime);
     if (x) tag.push('x ' + x);
     if (dim) tag.push('dim ' + dim);
+    if (bh) tag.push('blurhash ' + bh);
     if (cleaned) tag.push('alt ' + cleaned);
     return tag;
   }
@@ -3696,11 +4038,15 @@ window.SidecarCore = (function () {
   // A VIDEO'S TYPE AND SIZE RIDE ALONG BY DEFAULT: a client that knows the shape before it
   // fetches a byte can reserve the box and pick a player, and several decline to show a
   // video inline without it. `videoImeta: false` (Settings) leaves them out.
+  //
+  // A PICTURE'S BLURHASH RIDES ALONG BY DEFAULT too, so a client can paint a blurred
+  // stand-in while it loads. `blurhash: false` (Settings) leaves it out.
   function imetaTagsForMedia(media, opts) {
     const withVideo = !(opts && opts.videoImeta === false);
+    const withBlur = !(opts && opts.blurhash === false);
     const out = [];
     for (const m of media || []) {
-      const extra = !m ? null : m.isVideo ? (withVideo ? { as: 'video', m: m.mime, x: m.x, dim: m.dim } : null) : { as: 'image', m: m.mime, x: m.x, dim: m.dim };
+      const extra = !m ? null : m.isVideo ? (withVideo ? { as: 'video', m: m.mime, x: m.x, dim: m.dim } : null) : { as: 'image', m: m.mime, x: m.x, dim: m.dim, blurhash: withBlur ? m.blurhash : '' };
       const tag = buildImetaTag(m && m.url, m && m.alt, extra);
       if (tag) out.push(tag);
     }
@@ -4695,24 +5041,100 @@ window.SidecarCore = (function () {
     return cover;
   }
 
+  // ---- saying "done" on the button that was tapped ----
+  // A copy says it worked where you tapped: an icon turns into a check, or the words on
+  // the button read "Copied", for a moment, then go back. A toast for the same news came
+  // in somewhere else and covered whatever was under it, while your eye was still on the
+  // button. Toasts stay for errors and for news you did not tap for.
+  //
+  // opts.label   the words shown on a text button. Without it the icon changes instead.
+  // opts.target  what changes, when that is a part of the button (a span holding its text)
+  // opts.glyph   the icon shown in place of the button's own (default: a check)
+  // opts.say     what a screen reader hears (default: the label, or "Copied")
+  // opts.cls     a class held for the moment, for the button's own success color
+  // opts.ms      how long, in milliseconds (default 1200)
+  //
+  // A second tap restarts the moment rather than taking "Copied" as the text to go back to.
+  // The button keeps its width while it reads differently, so the row around it does not
+  // jump. Whatever the page writes into the target meanwhile is left alone when the moment
+  // ends: only what this put there is taken back.
+  const confirming = new WeakMap();
+  function confirmAt(el, opts) {
+    const o = opts || {};
+    const target = o.target || el;
+    let st = confirming.get(el);
+    if (st) clearTimeout(st.timer);
+    else {
+      st = { original: Array.from(target.childNodes), minWidth: el.style.minWidth, placed: null };
+      if (o.label != null) el.style.minWidth = el.getBoundingClientRect().width + 'px';
+    }
+    const node = o.label != null ? document.createTextNode(o.label) : icon(o.glyph || 'check');
+    st.placed = node;
+    target.replaceChildren(node);
+    if (o.cls) el.classList.add(o.cls);
+    confirming.set(el, st);
+    announce(o.say || o.label || t('Copied'));
+    st.timer = setTimeout(() => {
+      confirming.delete(el);
+      if (target.childNodes.length === 1 && target.firstChild === st.placed) target.replaceChildren(...st.original);
+      el.style.minWidth = st.minWidth;
+      if (o.cls) el.classList.remove(o.cls);
+    }, o.ms || 1200);
+  }
+
+  // One polite live region per page, out of sight, for what a confirmation on a button says.
+  // Emptied first and filled a beat later, so the same words twice are read twice.
+  let announcer = null;
+  function announce(text) {
+    if (typeof document === 'undefined' || !document.body) return;
+    if (!announcer || !announcer.isConnected) {
+      announcer = h('div', { id: 'sc-announce', className: 'sr-only', role: 'status', 'aria-live': 'polite' });
+      document.body.append(announcer);
+    }
+    announcer.textContent = '';
+    setTimeout(() => { announcer.textContent = text; }, 60);
+  }
+
+  // Copy text to clipboard: Async Clipboard API first, with a hidden-textarea
+  // execCommand('copy') fallback when Permissions-Policy blocks navigator.clipboard
+  // (e.g. inside the reply-overlay iframe over a web page).
+  async function copyText(text) {
+    const str = String(text == null ? '' : text);
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(str);
+        return true;
+      } catch (_) { /* fall through to execCommand fallback */ }
+    }
+    if (typeof document !== 'undefined' && document.body && typeof document.execCommand === 'function') {
+      const ta = document.createElement('textarea');
+      ta.value = str;
+      ta.setAttribute('readonly', '');
+      ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;pointer-events:none;';
+      document.body.appendChild(ta);
+      const prev = document.activeElement;
+      ta.focus({ preventScroll: true });
+      ta.select();
+      let ok = false;
+      try { ok = !!document.execCommand('copy'); } catch (_) { ok = false; }
+      ta.remove();
+      try { if (prev && prev.isConnected && typeof prev.focus === 'function') prev.focus({ preventScroll: true }); } catch (_) {}
+      if (ok) return true;
+    }
+    throw new Error('Clipboard copy failed');
+  }
+
   // The copy icon's feedback, shared by every copy button in the composer: the clipboard
-  // write, then a check mark for about a second. A failed write changes nothing.
+  // write, then a check mark for a moment. A failed write changes nothing.
   function copyWithCheck(btn, text) {
-    navigator.clipboard.writeText(text).then(() => {
-      btn.innerHTML = '';
-      btn.append(icon('check'));
-      btn.classList.add('did');
-      setTimeout(() => {
-        btn.innerHTML = '';
-        btn.append(icon('copy'));
-        btn.classList.remove('did');
-      }, 900);
-    }).catch(() => {});
+    copyText(text).then(() => confirmAt(btn, { cls: 'did', ms: 900 })).catch(() => {});
   }
 
   // One row per link: the URL, truncated, and a copy button in the icon slot. The rows of
   // the reference drawer and of the pictures' own list are this.
-  function buildUrlRow(url) {
+  // With `opts.slot` a picture Memeify can edit and `opts.onMemeify`, the row carries the
+  // Memeify button before the copy button, as a staged picture's row does.
+  function buildUrlRow(url, opts) {
     const rowEl = h('div', { className: 'compose-media-row' });
     const u = h('span', { className: 'compose-media-url', textContent: url });
     u.title = url;
@@ -4720,7 +5142,21 @@ window.SidecarCore = (function () {
     cp.setAttribute('aria-label', t('Copy link'));
     cp.append(icon('copy'));
     cp.addEventListener('click', () => copyWithCheck(cp, url));
-    rowEl.append(u, cp);
+    rowEl.append(u);
+    const slot = opts && opts.slot;
+    if (opts && opts.onMemeify && isRemoteMemeableSlot(slot) && slot.url === url) {
+      const memeLabel = t('Memeify');
+      const memeBtn = h('button', { className: 'compose-media-meme', title: memeLabel, type: 'button' });
+      memeBtn.setAttribute('aria-label', memeLabel);
+      memeBtn.append(icon('type'));
+      markRemoteMemeButton(memeBtn, url);
+      memeBtn.addEventListener('click', () => {
+        if (memeBtn.disabled || isRemoteMemeLoading(url)) return;
+        opts.onMemeify(slot);
+      });
+      rowEl.append(memeBtn);
+    }
+    rowEl.append(cp);
     // Just uploaded from its row: the check says it landed, then the button is a copy button.
     if (justUploaded.delete(url)) {
       cp.innerHTML = '';
@@ -4821,7 +5257,7 @@ window.SidecarCore = (function () {
     const items = (c.items || (c.urls || []).map((url) => ({ url }))).filter((m) => m && (m.url || isStagedSlot(m)));
     const urls = items;
     const list = h('div', { className: 'compose-media-drawer attach-group-list' });
-    for (const m of items) list.append(m.url ? buildUrlRow(m.url) : stagedRow(m, c.onUploadNow, c.onMemeify));
+    for (const m of items) list.append(m.url ? buildUrlRow(m.url, { slot: m, onMemeify: c.onMemeify }) : stagedRow(m, c.onUploadNow, c.onMemeify));
     const toggle = h('button', { className: 'attach-group-toggle', type: 'button' });
     const countEl = h('span');
     const line = uploadLine(countEl, () => items, () => attachmentUrlsOpen, () => tn('{{count}} attachment', '{{count}} attachments', count));
@@ -4908,7 +5344,7 @@ window.SidecarCore = (function () {
       if (shown === rowsFor) return;
       rowsFor = shown;
       drawer.innerHTML = '';
-      for (const m of urls) drawer.append(m.url ? buildUrlRow(m.url) : stagedRow(m, opts && opts.onUploadNow, opts && opts.onMemeify));
+      for (const m of urls) drawer.append(m.url ? buildUrlRow(m.url, { slot: m, onMemeify: opts && opts.onMemeify }) : stagedRow(m, opts && opts.onUploadNow, opts && opts.onMemeify));
     }
     let rowsFor = null;
     toggle.addEventListener('click', () => {
@@ -4974,19 +5410,9 @@ window.SidecarCore = (function () {
       // The block can sit inside a row that is itself a link to the note.
       e.preventDefault();
       e.stopPropagation();
-      navigator.clipboard.writeText(body).then(() => {
-        copy.innerHTML = '';
-        copy.append(icon('check'));
-        copy.classList.add('ok');
-        // Reverted rather than left as a tick: the next block down is a different block,
-        // and a permanent tick on one of several says the wrong thing about which.
-        setTimeout(() => {
-          if (!copy.isConnected) return;
-          copy.innerHTML = '';
-          copy.append(icon('copy'));
-          copy.classList.remove('ok');
-        }, 1200);
-      }, () => {});
+      // Reverted rather than left as a tick: the next block down is a different block,
+      // and a permanent tick on one of several says the wrong thing about which.
+      copyText(body).then(() => confirmAt(copy, { cls: 'ok' }), () => {});
     });
 
     wrap.append(pre, copy);
@@ -5211,18 +5637,7 @@ window.SidecarCore = (function () {
     copyBtn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      if (!navigator.clipboard || !navigator.clipboard.writeText) return;
-      navigator.clipboard.writeText(inv).then(() => {
-        copyBtn.innerHTML = '';
-        copyBtn.append(icon('check'));
-        copyBtn.classList.add('ok');
-        setTimeout(() => {
-          if (!copyBtn.isConnected) return;
-          copyBtn.innerHTML = '';
-          copyBtn.append(icon('copy'));
-          copyBtn.classList.remove('ok');
-        }, 1200);
-      }, () => {});
+      copyText(inv).then(() => confirmAt(copyBtn, { cls: 'ok' }), () => {});
     });
 
     const payBtn = h('button', { type: 'button', className: 'ln-pay-btn' });
@@ -5972,7 +6387,7 @@ window.SidecarCore = (function () {
   // composers write them. What has no NIP-37 home stays local: proof of work (mined at
   // Post, against the signing key), the tab's relay set, and the dev-build overrides.
   // Null for a draft that is not a note or a comment (a poll) or has nothing in it.
-  // o: { selfPubkey, NT, clientTag (default on), videoImeta, now (unix seconds) }
+  // o: { selfPubkey, NT, clientTag (default on), videoImeta, blurhash, now (unix seconds) }
   function draftToEvent(draft, o) {
     if (!draft || draft.poll) return null;
     const text = linkBareRefs(String(draft.text || '').trim(), o.NT);
@@ -5988,7 +6403,10 @@ window.SidecarCore = (function () {
         ...(o.clientTag === false ? [] : [['client', 'Sidecar']]),
         ...body.p,
         ...body.q,
-        ...imetaTagsForMedia(media, { videoImeta: o.videoImeta }),
+        // The hashtags, as both composers' Post writes them: a relay draft opened and
+        // published elsewhere carries the same t tags the note would have.
+        ...body.t,
+        ...imetaTagsForMedia(media, { videoImeta: o.videoImeta, blurhash: o.blurhash }),
       ],
       content: composeNoteContent(text, media),
     };
@@ -6030,6 +6448,7 @@ window.SidecarCore = (function () {
       if (f.m) m.mime = f.m;
       if (f.x) m.x = f.x;
       if (f.dim) m.dim = f.dim;
+      if (f.blurhash && !video) m.blurhash = f.blurhash;
       return m;
     };
     const paras = whole.split('\n\n');
@@ -6165,6 +6584,8 @@ window.SidecarCore = (function () {
   // the blanked ones (deleted) and the expired ones (NIP-40). Newest FIRST, and the blank
   // or the expiry judged on that newest copy, so an older copy on a slower relay cannot
   // bring a deleted draft back. A kind outside RELAY_DRAFT_KINDS is counted, not listed.
+  // The blanked ones come back too, as { d, at }: a draft deleted in another app, which the
+  // local copies pointing at it have to hear about (reconcileRelayDeletions).
   function liveRelayDrafts(events, selfPubkey, now) {
     const byD = new Map();
     for (const ev of events || []) {
@@ -6175,10 +6596,11 @@ window.SidecarCore = (function () {
       if (!cur || ev.created_at > cur.created_at || (ev.created_at === cur.created_at && ev.id > cur.id)) byD.set(d, ev);
     }
     const live = [];
+    const blanks = [];
     let otherKinds = 0;
     const otherKindCounts = {}; // kind -> how many, so a count can say which kinds
-    for (const ev of byD.values()) {
-      if (!ev.content) continue;
+    for (const [d, ev] of byD) {
+      if (!ev.content) { blanks.push({ d, at: ev.created_at }); continue; }
       const exp = Number(tagValue(ev.tags, 'expiration'));
       if (exp && exp <= now) continue;
       const k = Number(tagValue(ev.tags, 'k'));
@@ -6186,7 +6608,7 @@ window.SidecarCore = (function () {
       live.push(ev);
     }
     live.sort((a, b) => b.created_at - a.created_at);
-    return { live, otherKinds, otherKindCounts };
+    return { live, blanks, otherKinds, otherKindCounts };
   }
 
   // Each live wrap opened: decrypted to self, parsed, and mapped into the composer's
@@ -6201,16 +6623,17 @@ window.SidecarCore = (function () {
       try { plain = await decrypt(ev.content); } catch (_) { plain = null; }
       // Another client blanks a draft by encrypting nothing, which opens to an empty string:
       // a deleted draft, not one that cannot be opened.
-      if (typeof plain === 'string' && !plain.trim()) return { blank: true };
+      if (typeof plain === 'string' && !plain.trim()) return { blank: true, d, at: ev.created_at };
       try { inner = JSON.parse(plain); } catch (_) { inner = null; }
       const draft = inner && Number(inner.kind) === k ? draftFromEvent(inner, selfPubkey) : null;
       // Another client deletes by writing a wrap that still decrypts but holds an empty
       // note: nothing to continue, and nothing the person would want listed.
-      if (draft && !draftHasContent(draft)) return { blank: true };
+      if (draft && !draftHasContent(draft)) return { blank: true, d, at: ev.created_at };
       return draft ? { d, k, at: ev.created_at, draft: { ...draft, savedAt: ev.created_at * 1000 } } : null;
     }));
     const items = opened.filter((o) => o && !o.blank);
-    return { items, unopenable: opened.filter((o) => !o).length };
+    const blanks = opened.filter((o) => o && o.blank).map((o) => ({ d: o.d, at: o.at }));
+    return { items, blanks, unopenable: opened.filter((o) => !o).length };
   }
 
   // The private relay list's content: a JSON array of tags, ["relay", "wss://…"] the
@@ -6271,6 +6694,55 @@ window.SidecarCore = (function () {
   function relayDraftIsLocal(all, pubkey, item) {
     return Object.keys(all || {}).some((k) => (k === pubkey || k.startsWith(pubkey + '|'))
       && all[k] && all[k].relay && all[k].relay.d === item.d && (all[k].relay.at || 0) >= item.at);
+  }
+
+  // NIP-09 deletions of the account's relay drafts: kind 5s by the account whose `a` tag names
+  // 31234:<pubkey>:<d>. The newest per d, as { d, at }. Another author's kind 5, and an `a`
+  // for another kind or another author, delete nothing.
+  function relayDraftDeletions(events, selfPubkey) {
+    const prefix = RELAY_DRAFT_KIND + ':' + selfPubkey + ':';
+    const newest = new Map();
+    for (const ev of events || []) {
+      if (!ev || ev.kind !== 5 || ev.pubkey !== selfPubkey || !Array.isArray(ev.tags)) continue;
+      for (const tg of ev.tags) {
+        if (!Array.isArray(tg) || tg[0] !== 'a' || typeof tg[1] !== 'string' || !tg[1].startsWith(prefix)) continue;
+        const d = tg[1].slice(prefix.length);
+        if ((newest.get(d) || -1) < ev.created_at) newest.set(d, ev.created_at);
+      }
+    }
+    return [...newest].map(([d, at]) => ({ d, at }));
+  }
+
+  // DELETED IN ANOTHER APP: a draft saved to relays from here, then posted or deleted
+  // elsewhere, kept its local copy, and its cloud still said "Saved to your relays", one tap
+  // from publishing the deleted draft again under the same d. Each local copy pointing at a
+  // d deleted AFTER it was saved there is treated as adoptRelayDraft treats an older copy:
+  // dropped when it has not been edited since, kept without the pointer when it has (the
+  // edit is new work, and it is no longer on relays). A deletion at or before the copy's
+  // own save is older news, and a live copy newer than the deletion (saved again since)
+  // means the d is not deleted. A draft open in a composer (`keep`) is never deleted out
+  // from under it, only unpointed: it is on screen, and its autosave would write it back.
+  // Mutates `all`; returns how many copies changed.
+  function reconcileRelayDeletions(all, pubkey, deletions, live, keep) {
+    const open = new Set((keep || []).filter(Boolean));
+    const deletedAt = new Map();
+    for (const x of deletions || []) {
+      if (x && typeof x.d === 'string' && (deletedAt.get(x.d) || -1) < x.at) deletedAt.set(x.d, x.at);
+    }
+    for (const it of live || []) {
+      if (it && deletedAt.has(it.d) && (it.at || 0) > deletedAt.get(it.d)) deletedAt.delete(it.d);
+    }
+    let changed = 0;
+    for (const k of Object.keys(all || {})) {
+      if (!(k === pubkey || k.startsWith(pubkey + '|'))) continue;
+      const cur = all[k];
+      if (!cur || !cur.relay || !deletedAt.has(cur.relay.d)) continue;
+      if (deletedAt.get(cur.relay.d) <= (cur.relay.at || 0)) continue;
+      if (!open.has(k) && cur.relay.sum && draftSum(cur) === cur.relay.sum) delete all[k];
+      else { const { relay: _gone, ...rest } = cur; all[k] = rest; }
+      changed++;
+    }
+    return changed;
   }
 
   // A read that can say NOBODY ANSWERED, for a page with a bare SimplePool (the tab).
@@ -6482,7 +6954,7 @@ window.SidecarCore = (function () {
       if (hasStaged(draft && draft.media)) throw new Error(t('Upload the pictures before saving this draft to your relays.'));
       const inner = draftToEvent(draft, {
         selfPubkey: pubkey, NT: io.NT, now: at,
-        clientTag: settings.showClientTag !== false, videoImeta: settings.videoImeta,
+        clientTag: settings.showClientTag !== false, videoImeta: settings.videoImeta, blurhash: settings.imageBlurhash,
       });
       if (!inner) throw new Error(t('Only notes and replies can be saved to relays.'));
       const plaintext = JSON.stringify(inner);
@@ -6611,16 +7083,52 @@ window.SidecarCore = (function () {
       return { events, answered };
     }
 
+    // NIP-09 deletions naming the account's drafts (kind 5, `a` = 31234:<pubkey>:<d>), asked
+    // only for the d's local copies point at, 100 coordinates a query. Best effort: a relay
+    // that does not answer, or a query that fails, deletes nothing.
+    async function queryDraftDeletions(relays, pubkey, ds) {
+      const coords = ds.map((d) => RELAY_DRAFT_KIND + ':' + pubkey + ':' + d);
+      const events = [];
+      for (let i = 0; i < coords.length; i += 100) {
+        try {
+          const res = await io.query(relays, { kinds: [5], authors: [pubkey], '#a': coords.slice(i, i + 100) });
+          if (res && res.events) events.push(...res.events);
+        } catch (_) { /* nothing deleted on a read that failed */ }
+      }
+      return relayDraftDeletions(events, pubkey);
+    }
+
     // The drafts on the account's private relays, read on request. A list read fresh
     // each time it is asked for, since that is the whole point of asking.
-    async function list(pubkey) {
+    // opts.keep: the store keys open in a composer just now (see reconcileRelayDeletions).
+    async function list(pubkey, opts) {
       const { pr, relays } = await draftRelays(pubkey, true);
       // Nothing to read from: no private list and no write relays, or none that answered.
       if (!relays.length) return { status: pr.status === 'ok' ? 'unreachable' : pr.status };
       const { events, answered } = await queryDraftWraps(relays, pubkey);
       if (!answered) return { status: 'unreachable', relays };
-      const { live, otherKinds, otherKindCounts } = liveRelayDrafts(events, pubkey, nowSecs());
+      const { live, blanks, otherKinds, otherKindCounts } = liveRelayDrafts(events, pubkey, nowSecs());
       const opened = await openRelayDrafts(live, (c) => decrypt(pubkey, c), pubkey);
+      // DELETED ELSEWHERE: the blanks, plain and encrypted, and the NIP-09 deletions naming a
+      // d a local copy points at. A relay that honors a kind 5 drops the wrap and keeps the
+      // kind 5, so that is all there is to read for a draft deleted that way.
+      const deletions = [...blanks, ...opened.blanks];
+      let all = await readStore();
+      const pointed = new Set();
+      for (const k of Object.keys(all)) {
+        if ((k === pubkey || k.startsWith(pubkey + '|')) && all[k] && all[k].relay && typeof all[k].relay.d === 'string') pointed.add(all[k].relay.d);
+      }
+      const nip09 = await queryDraftDeletions(relays, pubkey, [...pointed]);
+      deletions.push(...nip09);
+      // A wrap a kind 5 covers is deleted too, on a relay that kept it anyway.
+      const struck = new Map(nip09.map((x) => [x.d, x.at]));
+      opened.items = opened.items.filter((it) => !(struck.has(it.d) && (it.at || 0) <= struck.get(it.d)));
+      let reconciled = 0;
+      if (deletions.some((x) => pointed.has(x.d))) {
+        all = await readStore(); // read again just before writing: the composer autosaves meanwhile
+        reconciled = reconcileRelayDeletions(all, pubkey, deletions, opened.items, opts && opts.keep);
+        if (reconciled) await writeStore(all);
+      }
       // Marked as read from the account's relays, so it is blanked there too (see blank).
       // Not the ones already posted or deleted here whose blank has not landed (markGone):
       // those are tried again, quietly, and kept out of sight while they wait. A copy
@@ -6637,7 +7145,7 @@ window.SidecarCore = (function () {
         else unmarkGone(pubkey, w.d).catch(() => {});
       }
       const unopenable = opened.unopenable;
-      const out = { status: 'ok', relays, items, otherKinds, otherKindCounts, unopenable };
+      const out = { status: 'ok', relays, items, otherKinds, otherKindCounts, unopenable, reconciled };
       listed.set(pubkey, out);
       return out;
     }
@@ -6717,6 +7225,7 @@ window.SidecarCore = (function () {
   //   onChanged()  the local list changed (a save marked a row); repaint it
   //   setupRelays() the relays to offer when there are no private ones
   //   notify(message, kind)  the page's toast
+  //   openKeys     optional: the store keys a composer has open, never deleted by a list read
   // }
   // Returns { el, saveEntry }, saveEntry being what the local list's cloud calls.
   //
@@ -6805,13 +7314,18 @@ window.SidecarCore = (function () {
       shown = PAGE;
       body.replaceChildren(hint(t('Checking your relays…')));
       let res;
-      try { res = await d.relays.list(d.pubkey); }
+      try { res = await d.relays.list(d.pubkey, { keep: d.openKeys }); }
       catch (e) {
         body.replaceChildren(hint((e && e.message) || RELAY_STATUS_TEXT.unreachable()));
         return;
       }
       if (res.status !== 'ok') paintStatus(res.status);
-      else paintList(res);
+      else {
+        paintList(res);
+        // Local copies deleted in another app went or lost their cloud: the local list
+        // repaints, and this pane with it, from the list just read.
+        if (res.reconciled) d.onChanged();
+      }
     }
 
     async function open(item) {
@@ -8030,6 +8544,43 @@ window.SidecarCore = (function () {
     }
   }
 
+  // A QUOTED ARTICLE IS SHOWN BY ITS FACE: the cover, the title and the summary its author
+  // gave it (NIP-23's image, title and summary tags), the way a reader's client shows it.
+  // The title alone said nothing about what was being quoted. Long-form only (and its
+  // drafts); any other event keeps its text. Null when the article names none of the three,
+  // so the caller falls back to the text. The cover must be an http(s) address: the tag is
+  // the author's, and anything else is not a picture this page should fetch.
+  const ARTICLE_KINDS = new Set([30023, 30024]);
+  function articleFace(ev) {
+    if (!ev || !ARTICLE_KINDS.has(ev.kind)) return null;
+    const tag = (k) => {
+      const tg = (ev.tags || []).find((x) => x[0] === k && typeof x[1] === 'string');
+      return tg ? tg[1].trim() : '';
+    };
+    const image = tag('image');
+    const face = { title: tag('title'), summary: tag('summary'), image: /^https?:\/\/\S+$/i.test(image) ? image : '' };
+    return face.title || face.summary || face.image ? face : null;
+  }
+  // `compact`: the cover as a thumbnail beside the words (the Quoting block, which the panel
+  // keeps short); otherwise across the top, as a reader sees it (the preview's card). The
+  // words go in as text, never markup: a title and a summary are the author's, not ours.
+  function articleFaceEl(face, compact) {
+    const kids = [];
+    if (face.image) {
+      const im = h('img', { className: 'article-face-cover', alt: '', loading: 'lazy', decoding: 'async' });
+      im.referrerPolicy = 'no-referrer'; // the same privacy the note's own pictures get
+      im.addEventListener('error', () => im.remove());
+      im.src = face.image;
+      kids.push(im);
+    }
+    const words = h('div', { className: 'article-face-words' }, [
+      face.title ? h('div', { className: 'article-face-title', textContent: face.title, dir: 'auto' }) : null,
+      face.summary ? h('div', { className: 'article-face-summary', textContent: face.summary, dir: 'auto' }) : null,
+    ]);
+    kids.push(words);
+    return h('div', { className: 'article-face' + (compact ? ' is-compact' : '') }, kids);
+  }
+
   function renderEmbedCard(el, ev) {
     el.classList.remove('loading');
     el.textContent = '';
@@ -8043,11 +8594,16 @@ window.SidecarCore = (function () {
         h('span', { className: 'embed-time', textContent: relTime((ev.created_at || 0) * 1000) }),
       ]),
     ]);
-    const titleTag = (ev.tags || []).find((t) => t[0] === 'title');
-    const text = (titleTag && titleTag[1]) || ev.content || '';
-    const body = h('div', { className: 'embed-body' });
-    renderNoteText(body, text, 280);
-    el.append(head, body);
+    const face = articleFace(ev);
+    if (face) {
+      el.append(head, articleFaceEl(face, false));
+    } else {
+      const titleTag = (ev.tags || []).find((t) => t[0] === 'title');
+      const text = (titleTag && titleTag[1]) || ev.content || '';
+      const body = h('div', { className: 'embed-body' });
+      renderNoteText(body, text, 280);
+      el.append(head, body);
+    }
     deps.fetchPreviewProfile(ev.pubkey).then((p) => {
       if (!p) return;
       if (p.picture) deps.applyAvatar(av, { picture: p.picture });
@@ -8147,6 +8703,22 @@ window.SidecarCore = (function () {
         return;
       }
       kindEl.textContent = t('kind {{kind}}', { kind: ev.kind });
+      const face = articleFace(ev);
+      if (face) {
+        // An article's face is already short: no clip, no Show more.
+        block.classList.add('is-article');
+        body.innerHTML = '';
+        body.append(articleFaceEl(face, true));
+      } else paintText(ev);
+      name.textContent = deps.shortNpub(deps.NT.nip19.npubEncode(ev.pubkey));
+      deps.fetchPreviewProfile(ev.pubkey).then((p) => {
+        if (!block.isConnected || !p) return;
+        if (p.name) name.textContent = p.name;
+        if (p.picture) deps.applyAvatar(av, p);
+      }).catch(() => {});
+    };
+    // A note's text, clipped at QUOTE_BLOCK_CAP with Show more.
+    const paintText = (ev) => {
       const titleTag = (ev.tags || []).find((tg) => tg[0] === 'title');
       const full = (titleTag && titleTag[1]) || ev.content || '';
       let open = quoteOpen.has(ref);
@@ -8175,12 +8747,6 @@ window.SidecarCore = (function () {
         block.classList.toggle('is-clipped', !open && clipped);
         block.append(toggle);
       });
-      name.textContent = deps.shortNpub(deps.NT.nip19.npubEncode(ev.pubkey));
-      deps.fetchPreviewProfile(ev.pubkey).then((p) => {
-        if (!block.isConnected || !p) return;
-        if (p.name) name.textContent = p.name;
-        if (p.picture) deps.applyAvatar(av, p);
-      }).catch(() => {});
     };
 
     const r = quotedRef(ref);
@@ -9190,8 +9756,36 @@ window.SidecarCore = (function () {
     return [...byPk.values()];
   }
 
+  // THE FULL-SIZE COMPOSER OPENS WHERE YOU ARE. There is one composer tab, because there is
+  // one draft slot, and it used to stay in whichever window it was first opened in: pressing
+  // Expand in a second window switched you to the first, and with that window on another
+  // desktop, minimized or behind the rest, the press looked like nothing at all. So an open
+  // tab is moved into the window you pressed in and shown there, and a new one opens there
+  // rather than wherever the browser counts as current. Moving a tab needs no permission.
+  // `open` is a liveComposeTab() result or null; `url` is what a new tab opens on.
+  async function hereWindow() {
+    try { const w = await chrome.windows.getCurrent(); if (w && w.type === 'normal') return w; } catch (_) { /* not in a window */ }
+    try { return await chrome.windows.getLastFocused({ windowTypes: ['normal'] }); } catch (_) { return null; }
+  }
+  async function showComposeTab(open, url) {
+    const here = await hereWindow();
+    const winId = here && here.id != null ? here.id : null;
+    if (open && open.tabId != null) {
+      let into = open.windowId;
+      if (winId != null && open.windowId !== winId) {
+        // A tab in a popup or app window cannot be moved; it is shown where it is instead.
+        try { await chrome.tabs.move(open.tabId, { windowId: winId, index: -1 }); into = winId; } catch (_) {}
+      }
+      await chrome.tabs.update(open.tabId, { active: true });
+      if (into != null) await chrome.windows.update(into, { focused: true });
+      return;
+    }
+    await chrome.tabs.create(winId != null ? { url, windowId: winId } : { url });
+  }
+
   return {
-    show, hide, ICONS, FILLED_ICONS, icon, h,
+    show, hide, ICONS, FILLED_ICONS, icon, h, confirmAt, announce, copyText,
+    showComposeTab,
     NB_PLANS_URL, uploadErrorParts,
     paintSavedState,
     TRACKING_PARAMS, TRACKING_PREFIXES, HOST_TRACKING_PARAMS, isTrackingParam,
@@ -9207,6 +9801,7 @@ window.SidecarCore = (function () {
     IMG_EXT, VID_EXT, urlIsVideo,
     // The imeta write side and its editor row: pure of deps, so both pages take them
     // straight off the global like IMG_EXT rather than through installComposer.
+    encodeBlurhash, validBlurhash,
     ALT_MAX, normalizeAltBreaks, capAltText, buildImetaTag, imetaTagsForMedia, readVideoMeta, buildAltEditorRow,
     splitTrailingQuote, takeTrailingQuote, proseWithQuotes, quoteEntriesFromPaste, placeQuote, moveQuoteEntry, buildAttachmentsLabel,
     movePicture, canMovePicture, pictureCount, addMedia, replaceMedia, draftSnippet,
@@ -9226,6 +9821,8 @@ window.SidecarCore = (function () {
     isStagedSlot, isMemeableSlot, isStagedUploading, hasStaged, stagedIdsIn, finalizeStaged, resolveUploaded, mergeUploaded, missingStaged,
     stagedSrc, revokeStagedSrc, revokeAllStagedSrc, fillStagedThumb, markStagedMissing, discardStaged,
     readStagedMeme, saveStagedMeme, clearStagedMeme,
+    isRemoteMemeableSlot, MAX_REMOTE_IMAGE_BYTES, sniffImageMime, filenameFromUrl, fetchRemoteImageForMemeify,
+    isRemoteMemeLoading, markRemoteMemeButton, stageRemoteMeme, revertRemoteMeme, memeifySlot,
     sweepStagedOnce, previewNoteContent, STAGED_PREVIEW_PREFIX,
     resolveUploadedMedia: (media) => resolveUploaded(media, stagedStore()),
     missingStagedMedia: (media) => missingStaged(media, stagedStore()), isTextFile, textFileRefusal, pngHdrInfo, pqToSdrTable, emojiGroupLabel,
@@ -9237,6 +9834,7 @@ window.SidecarCore = (function () {
     RELAY_DRAFT_KIND, PRIVATE_RELAYS_KIND, RELAY_DRAFT_KINDS, RELAY_DRAFT_TTL_SECS,
     draftToEvent, draftFromEvent, splitDraftContent, relayDraftWrap, relayDraftBlank, newRelayDraftId,
     draftSum, relayGoneStore, liveRelayDrafts, openRelayDrafts, parsePrivateRelayList, adoptRelayDraft, relayDraftIsLocal,
+    relayDraftDeletions, reconcileRelayDeletions,
     queryAnswered, installRelayDrafts, buildRelayDraftsPane,
     publishFailed, publishRefusal, publishToRelays, groupRefusals, PUBLISH_CAP_MS,
     refusalLines, acceptedLine, relayReportNode, CHECK_CAP_MS, checkPublishedEvent, relayCheckNode,

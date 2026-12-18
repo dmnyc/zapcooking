@@ -1,0 +1,151 @@
+import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { runInNewContext } from 'node:vm';
+
+function loadMemeify() {
+  const src = readFileSync(new URL('../vendor/sidecar/memeify.js', import.meta.url), 'utf8');
+  const mod = { exports: {} as Record<string, unknown> };
+  const win = {} as Record<string, unknown>;
+  runInNewContext(src, {
+    module: mod,
+    exports: mod.exports,
+    window: win,
+    Uint8Array,
+    Uint8ClampedArray,
+    Int32Array,
+    Float32Array,
+    DataView,
+    ArrayBuffer,
+    Math,
+    Number,
+    Object,
+    Array,
+    String,
+    Boolean,
+    Set,
+    Map,
+    JSON,
+    Date,
+    RegExp,
+    Error,
+    Promise
+  });
+  return (win.SidecarMemeify || mod.exports) as Record<string, any>;
+}
+
+const memeify = loadMemeify();
+
+describe('Zap Cooking Memeify curated fonts', () => {
+  it('exposes the 11 curated kitchen and display typefaces', () => {
+    expect(memeify.MEME_FONTS.map((f: { id: string }) => f.id)).toEqual([
+      'oswald',
+      'manrope',
+      'rowdies',
+      'comic-neue',
+      'syncopate',
+      'crafty-girls',
+      'croissant-one',
+      'homemade-apple',
+      'delicious-handrawn',
+      'cookie',
+      'cutive-mono'
+    ]);
+  });
+
+  it('falls back to the first curated font when clamping an unknown font id', () => {
+    const box = memeify.clampBox({ text: 'Dinner time', font: 'playfair' });
+    expect(box.font).toBe('oswald');
+    const kitchenBox = memeify.clampBox({ text: 'Fresh bread', font: 'croissant-one' });
+    expect(kitchenBox.font).toBe('croissant-one');
+  });
+});
+
+describe('Zap Cooking Memeify photo adjustments', () => {
+  it('normalizes adjust state, dropping defaults and clamping bounds', () => {
+    expect(memeify.normalizeAdjust(null)).toBeNull();
+    expect(memeify.normalizeAdjust({ brightness: 0, contrast: 0, saturation: 0, warmth: 0, vignette: 0 })).toBeNull();
+    expect(memeify.hasAdjustEdits({ brightness: 0 })).toBe(false);
+
+    expect(
+      memeify.normalizeAdjust({
+        brightness: 150,
+        contrast: -120,
+        saturation: 35.4,
+        warmth: -12.6,
+        vignette: -10
+      })
+    ).toEqual({
+      brightness: 100,
+      contrast: -100,
+      saturation: 35,
+      warmth: -13
+    });
+    expect(memeify.normalizeAdjust({ vignette: 42 })).toEqual({ vignette: 42 });
+    expect(memeify.hasAdjustEdits({ contrast: 15 })).toBe(true);
+  });
+
+  it('round-trips adjust through serializeMemeState, deserializeState, hasMemeEdits, and hasUnsavedChanges', () => {
+    const state = memeify.serializeMemeState([], {
+      adjust: { brightness: 12, contrast: 20, saturation: 15, warmth: 10, vignette: 25 }
+    });
+    expect(state.adjust).toEqual({ brightness: 12, contrast: 20, saturation: 15, warmth: 10, vignette: 25 });
+    expect(memeify.hasMemeEdits(state)).toBe(true);
+    expect(memeify.deserializeState(state).adjust).toEqual(state.adjust);
+
+    const baseline = memeify.serializeMemeState([], {});
+    expect(memeify.hasUnsavedChanges(state, baseline)).toBe(true);
+    expect(memeify.hasUnsavedChanges(state, state)).toBe(false);
+  });
+
+  it('applies brightness, contrast, saturation, warmth, and vignette while preserving alpha', () => {
+    // Identity when no edits
+    const idBuf = new Uint8ClampedArray([100, 150, 200, 255, 40, 80, 120, 0]);
+    memeify.applyAdjustFilter(idBuf, 2, 1, null);
+    expect(Array.from(idBuf)).toEqual([100, 150, 200, 255, 40, 80, 120, 0]);
+
+    // Saturation -100 converts color to neutral grayscale, transparent pixel untouched
+    const bw = new Uint8ClampedArray([220, 80, 40, 255, 220, 80, 40, 0]);
+    memeify.applyAdjustFilter(bw, 2, 1, { saturation: -100 });
+    expect(bw[0]).toBe(bw[1]);
+    expect(bw[1]).toBe(bw[2]);
+    expect(bw[3]).toBe(255);
+    expect(Array.from(bw.slice(4))).toEqual([220, 80, 40, 0]);
+
+    // Positive saturation increases channel spread
+    const vivid = new Uint8ClampedArray([180, 110, 90, 255]);
+    memeify.applyAdjustFilter(vivid, 1, 1, { saturation: 50 });
+    expect(vivid[0] - vivid[2]).toBeGreaterThan(180 - 90);
+
+    // Brightness lifts midtones, contrast expands away from 128
+    const bright = new Uint8ClampedArray([100, 100, 100, 255]);
+    memeify.applyAdjustFilter(bright, 1, 1, { brightness: 40 });
+    expect(bright[0]).toBeGreaterThan(100);
+
+    const contrast = new Uint8ClampedArray([80, 80, 80, 255, 180, 180, 180, 255]);
+    memeify.applyAdjustFilter(contrast, 2, 1, { contrast: 50 });
+    expect(contrast[0]).toBeLessThan(80);
+    expect(contrast[4]).toBeGreaterThan(180);
+
+    // Warmth warms midtones (+R, -B) while leaving pure white and pure black neutral
+    const warm = new Uint8ClampedArray([128, 128, 128, 255, 255, 255, 255, 255, 0, 0, 0, 255]);
+    memeify.applyAdjustFilter(warm, 3, 1, { warmth: 80 });
+    expect(warm[0]).toBeGreaterThan(128);
+    expect(warm[2]).toBeLessThan(128);
+    expect(Array.from(warm.slice(4, 8))).toEqual([255, 255, 255, 255]);
+    expect(Array.from(warm.slice(8, 12))).toEqual([0, 0, 0, 255]);
+
+    // Vignette darkens corners more than center on a 5x5 uniform gray image
+    const vig = new Uint8ClampedArray(5 * 5 * 4);
+    for (let i = 0; i < vig.length; i += 4) {
+      vig[i] = 200;
+      vig[i + 1] = 200;
+      vig[i + 2] = 200;
+      vig[i + 3] = 255;
+    }
+    memeify.applyAdjustFilter(vig, 5, 5, { vignette: 100 });
+    const corner = vig[0];
+    const center = vig[(2 * 5 + 2) * 4];
+    expect(center).toBe(200);
+    expect(corner).toBeLessThan(center);
+  });
+});
