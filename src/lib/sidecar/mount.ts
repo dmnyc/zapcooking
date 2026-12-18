@@ -457,7 +457,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     .mono-timer-secs .tool-btn.on { border-color: var(--orange); color: var(--orange); }
     /* The footer and the old composer's wide Post bar: Post fills the row;
        while the send countdown runs, the bar fills left to right and a
-       red Cancel pill sits beside it. */
+       red round Cancel button (an X in a circle) sits beside it. */
     .mono-foot { display: flex; flex-direction: column; gap: 8px; }
     .mono-foot .error { margin: 0; }
     .mono-foot .error:empty { display: none; }
@@ -488,19 +488,38 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       font-variant-numeric: tabular-nums; white-space: nowrap;
     }
     .mono-foot.is-docked .mono-dock-count:not(:empty) { display: inline; }
-    .mono-cancel { flex-shrink: 0; padding: 10px 18px; border-radius: 9999px; border: none;
-      font: inherit; font-size: 14px; font-weight: 500; background: #ef4444; color: #fff; cursor: pointer; }
+    .mono-cancel { flex-shrink: 0; width: 44px; height: 44px; padding: 0; border-radius: 50%; border: none;
+      display: inline-grid; place-items: center; background: #e53935; color: #fff; cursor: pointer;
+      margin-right: 4px; }
     .mono-cancel[hidden] { display: none; }
     .mono-post { flex: 1 0 110px; position: relative; overflow: hidden; border: none; border-radius: 9999px;
-      padding: 11px 20px; font: inherit; font-size: 15px; font-weight: 600; color: #fff; white-space: nowrap;
+      display: inline-grid; place-items: center; min-height: 44px; padding: 0;
+      font: inherit; font-size: 15px; font-weight: 600; color: var(--color-on-action, #fff); white-space: nowrap;
       background: var(--color-action, var(--orange)); cursor: pointer; transition: opacity 0.15s; }
     .mono-post:not(:disabled):not(.mono-post--counting):hover { background: var(--color-action-hover, var(--orange)); }
     .mono-post:disabled { opacity: 0.5; cursor: not-allowed; }
-    .mono-post-fill { position: absolute; inset: 0; width: 0; border-radius: inherit; pointer-events: none;
+    .mono-post-fill { position: absolute; inset: 0; width: 0; border-radius: 0; pointer-events: none;
       background: var(--color-action, var(--orange)); }
-    .mono-post--counting { background: var(--color-action-hover, var(--orange)); }
+    /* While counting, the unfilled part is the action color at 25% and the fill
+       is the full color, as on the iOS and Android compose bars. The base label
+       uses page ink (clipped to the unfilled track) so light themes stay
+       readable, and a second label in on-action ink is clipped to the fill. */
+    .mono-post--counting {
+      background: color-mix(in srgb, var(--color-action, var(--orange)) 25%, transparent);
+      color: var(--color-text-primary, #fff);
+    }
     .mono-post--counting .mono-post-fill { width: var(--fill, 0%); }
-    .mono-post-label { position: relative; }
+    .mono-post-label { position: relative; width: 100%; height: 100%; box-sizing: border-box;
+      display: grid; place-items: center; padding: 0 20px; }
+    .mono-post--counting .mono-post-label:not(.mono-post-label--fill) {
+      clip-path: inset(0 0 0 var(--fill, 0%));
+    }
+    .mono-post-label--fill { display: none; }
+    .mono-post--counting .mono-post-label--fill {
+      position: absolute; inset: 0; display: grid; place-items: center; padding: 0 20px;
+      color: var(--color-on-action, #fff); pointer-events: none;
+      clip-path: inset(0 calc(100% - var(--fill, 0%)) 0 0);
+    }
     .mono-need { font-size: 12px; color: var(--muted, #999); text-align: right; padding: 2px 4px; }
     /* The count sits at the right of the Write / Preview bar, on the tabs'
        baseline. */
@@ -694,10 +713,11 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
           <div class="mono-action-row">
             <div class="mono-dock-strip" data-mono="dock-strip" aria-hidden="true"></div>
             <span class="mono-dock-count" data-mono="dock-count" aria-hidden="true"></span>
-            <button type="button" class="mono-cancel" data-mono="cancel" hidden>Cancel</button>
+            <button type="button" class="mono-cancel" data-mono="cancel" aria-label="Cancel" title="Cancel" hidden></button>
             <button type="button" class="mono-post" data-mono="post" disabled>
               <span class="mono-post-fill" aria-hidden="true"></span>
               <span class="mono-post-label" data-mono="post-label">Post</span>
+              <span class="mono-post-label mono-post-label--fill" data-mono="post-label-fill" aria-hidden="true"></span>
             </button>
           </div>
         </footer>
@@ -716,7 +736,9 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   const postBtn = el<HTMLButtonElement>('post');
   const savedEl = page.querySelector('.compose-saved') as HTMLElement;
   const cancelBtn = el<HTMLButtonElement>('cancel');
+  cancelBtn.append(ph(XIcon, 20, 'bold'));
   const postLabel = el('post-label');
+  const postLabelFill = el('post-label-fill');
   const RECENT_POSTS_KEY = 'zapcooking_recent_posts';
   const REPEAT_HOLD_MS = 2000;
   let repeatAsked: string | null = null;
@@ -1924,7 +1946,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
 
   // The send countdown is the old composer's: the Post button becomes a
   // wide bar that fills as it counts ("Post now (Ns)" — press it to skip
-  // the wait), a Cancel pill beside it. Its on/off and length are the same
+  // the wait), a round Cancel button beside it. Its on/off and length are the same
   // timerSettings the old composer kept, so the choice carries over.
   // Nothing is signed until the count runs out: a canceled post never
   // reaches the signer.
@@ -2039,7 +2061,9 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     const tick = () => {
       const remaining = Math.max(0, secs - (performance.now() - started) / 1000);
       postBtn.style.setProperty('--fill', `${(1 - remaining / secs) * 100}%`);
-      postLabel.textContent = `Post now (${Math.ceil(remaining)}s)`;
+      const label = `Post now (${Math.ceil(remaining)}s)`;
+      postLabel.textContent = label;
+      postLabelFill.textContent = label;
       if (remaining <= 0) {
         stopCountdown();
         void publishNow(pendingFingerprint);
@@ -2047,7 +2071,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       }
       countdownRaf = requestAnimationFrame(tick);
     };
-    countdownRaf = requestAnimationFrame(tick);
+    tick();
     refreshPostState();
   }
 
@@ -2058,6 +2082,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     postBtn.classList.remove('mono-post--counting');
     postBtn.style.removeProperty('--fill');
     postLabel.textContent = postLabelText();
+    postLabelFill.textContent = '';
     refreshPostState();
   }
 
