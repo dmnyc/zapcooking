@@ -682,6 +682,26 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       color: var(--text);
       font-variant-numeric: tabular-nums;
     }
+    :scope.meme-overlay .meme-sepia-tray {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px 12px;
+      padding: 8px 10px;
+      border-radius: 9px;
+      background: var(--velvet-2, rgba(255, 255, 255, 0.04));
+      border: 1px solid var(--border);
+    }
+    :scope.meme-overlay .meme-sepia-tray.hidden { display: none; }
+    :scope.meme-overlay .meme-sepia-tray .meme-tone-group {
+      flex: 1 1 240px;
+    }
+    :scope.meme-overlay .meme-sepia-amt-row {
+      flex: 1 1 160px;
+      min-width: 150px;
+    }
+    :scope.meme-overlay .meme-sepia-amt-label { min-width: 54px; }
+    :scope.meme-overlay .meme-sepia-amt-val { min-width: 36px; }
     @media (max-width: 520px) {
       :scope.meme-overlay .meme-adjust-grid { grid-template-columns: 1fr; gap: 6px; }
     }

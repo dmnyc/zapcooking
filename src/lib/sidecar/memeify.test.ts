@@ -94,7 +94,7 @@ describe('Zap Cooking Memeify photo adjustments', () => {
       saturation: 35,
       warmth: -13,
       sharpness: 100,
-      sepia: true,
+      sepia: 'classic',
       invert: true
     });
     expect(memeify.normalizeAdjust({ vignette: 42, sharpness: 30 })).toEqual({ vignette: 42, sharpness: 30 });
@@ -113,7 +113,8 @@ describe('Zap Cooking Memeify photo adjustments', () => {
         warmth: 10,
         vignette: 25,
         sharpness: 40,
-        sepia: true,
+        sepia: 'warm',
+        sepiaAmount: 65,
         invert: true
       }
     });
@@ -124,7 +125,8 @@ describe('Zap Cooking Memeify photo adjustments', () => {
       warmth: 10,
       vignette: 25,
       sharpness: 40,
-      sepia: true,
+      sepia: 'warm',
+      sepiaAmount: 65,
       invert: true
     });
     expect(memeify.hasMemeEdits(state)).toBe(true);
@@ -245,5 +247,42 @@ describe('Zap Cooking Memeify photo adjustments', () => {
     edge[mid + 3] = 255;
     memeify.applyAdjustFilter(edge, 3, 3, { sharpness: 100 });
     expect(Array.from(edge.slice(mid, mid + 4))).toEqual([180, 180, 180, 255]);
+  });
+
+  it('supports Sidecar sepia tone variants and strength blending', () => {
+    expect(memeify.SEPIA_TONES.map((t: { id: string }) => t.id)).toEqual([
+      'classic',
+      'warm',
+      'faded',
+      'deep'
+    ]);
+    // sepiaAmount is omitted at 100 and dropped when sepia is absent
+    expect(memeify.normalizeAdjust({ sepia: 'faded', sepiaAmount: 100 })).toEqual({ sepia: 'faded' });
+    expect(memeify.normalizeAdjust({ sepia: 'deep', sepiaAmount: 45 })).toEqual({ sepia: 'deep', sepiaAmount: 45 });
+    expect(memeify.normalizeAdjust({ sepiaAmount: 50 })).toBeNull();
+
+    // Distinct darkroom grades produce distinct midtone / shadow tones
+    const classic = new Uint8ClampedArray([128, 128, 128, 255]);
+    const amber = new Uint8ClampedArray([128, 128, 128, 255]);
+    const faded = new Uint8ClampedArray([20, 20, 20, 255]);
+    const espresso = new Uint8ClampedArray([20, 20, 20, 255]);
+    memeify.applyAdjustFilter(classic, 1, 1, { sepia: 'classic' });
+    memeify.applyAdjustFilter(amber, 1, 1, { sepia: 'warm' });
+    memeify.applyAdjustFilter(faded, 1, 1, { sepia: 'faded' });
+    memeify.applyAdjustFilter(espresso, 1, 1, { sepia: 'deep' });
+    expect(amber[0]).toBeGreaterThan(classic[0]);
+    expect(faded[0]).toBeGreaterThan(espresso[0]);
+
+    // Partial strength blends between original color and sepia curve; 0% leaves pixels untouched
+    const orig = new Uint8ClampedArray([60, 140, 220, 255]);
+    const full = new Uint8ClampedArray(orig);
+    const half = new Uint8ClampedArray(orig);
+    const zero = new Uint8ClampedArray(orig);
+    memeify.applyAdjustFilter(full, 1, 1, { sepia: 'classic', sepiaAmount: 100 });
+    memeify.applyAdjustFilter(half, 1, 1, { sepia: 'classic', sepiaAmount: 50 });
+    memeify.applyAdjustFilter(zero, 1, 1, { sepia: 'classic', sepiaAmount: 0 });
+    expect(Array.from(zero)).toEqual(Array.from(orig));
+    expect(half[2]).toBeGreaterThan(full[2]);
+    expect(half[2]).toBeLessThan(orig[2]);
   });
 });

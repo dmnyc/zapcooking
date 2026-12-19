@@ -88,18 +88,31 @@
     { key: 'sharpness', label: 'Sharpness', min: 0, max: 100, def: 0 },
   ];
 
-  // Classic darkroom sepia curve (matches Sidecar #837 Classic quadratic Bezier LUT:
-  // shadow [24, 15, 8] -> mid [142, 108, 74] -> highlight [250, 240, 222]).
-  const SEPIA_LUT = new Uint8Array(256 * 3);
-  for (let i = 0; i < 256; i++) {
-    const u = i / 255;
-    const inv = 1 - u;
-    const w0 = inv * inv;
-    const w1 = 2 * inv * u;
-    const w2 = u * u;
-    SEPIA_LUT[i * 3] = Math.min(255, Math.max(0, Math.round(w0 * 24 + w1 * 142 + w2 * 250)));
-    SEPIA_LUT[i * 3 + 1] = Math.min(255, Math.max(0, Math.round(w0 * 15 + w1 * 108 + w2 * 240)));
-    SEPIA_LUT[i * 3 + 2] = Math.min(255, Math.max(0, Math.round(w0 * 8 + w1 * 74 + w2 * 222)));
+  // Darkroom sepia variants (exact monotonic quadratic Bezier LUTs from Sidecar #837).
+  const SEPIA_TONES = [
+    { id: 'classic', label: 'Classic', swatch: '#8e6c4a', shadow: [24, 15, 8], mid: [142, 108, 74], highlight: [250, 240, 222] },
+    { id: 'warm', label: 'Amber', swatch: '#a67236', shadow: [30, 14, 5], mid: [166, 114, 54], highlight: [255, 238, 198] },
+    { id: 'faded', label: 'Faded', swatch: '#988670', shadow: [54, 44, 36], mid: [152, 134, 112], highlight: [244, 234, 214] },
+    { id: 'deep', label: 'Espresso', swatch: '#76563e', shadow: [12, 7, 4], mid: [118, 86, 62], highlight: [246, 236, 220] },
+  ];
+  const SEPIA_TONE_SET = new Set(SEPIA_TONES.map((tone) => tone.id));
+  const SEPIA_TONE_LUTS = new Map();
+  for (const tone of SEPIA_TONES) {
+    const lut = new Uint8Array(256 * 3);
+    const [sr, sg, sb] = tone.shadow;
+    const [mr, mg, mb] = tone.mid;
+    const [hr, hg, hb] = tone.highlight;
+    for (let i = 0; i < 256; i++) {
+      const u = i / 255;
+      const inv = 1 - u;
+      const w0 = inv * inv;
+      const w1 = 2 * inv * u;
+      const w2 = u * u;
+      lut[i * 3] = Math.min(255, Math.max(0, Math.round(w0 * sr + w1 * mr + w2 * hr)));
+      lut[i * 3 + 1] = Math.min(255, Math.max(0, Math.round(w0 * sg + w1 * mg + w2 * hg)));
+      lut[i * 3 + 2] = Math.min(255, Math.max(0, Math.round(w0 * sb + w1 * mb + w2 * hb)));
+    }
+    SEPIA_TONE_LUTS.set(tone.id, lut);
   }
 
   const MEME_FONTS = [
@@ -586,7 +599,19 @@
       const val = Math.round(clamp(num, f.min, f.max));
       if (val !== f.def) out[f.key] = val;
     }
-    if (adjust.sepia === true) out.sepia = true;
+    const rawSepia = adjust.sepia === true
+      ? 'classic'
+      : (typeof adjust.sepia === 'string' && SEPIA_TONE_SET.has(adjust.sepia) ? adjust.sepia : null);
+    if (rawSepia) {
+      out.sepia = rawSepia;
+      if (adjust.sepiaAmount != null && adjust.sepiaAmount !== '') {
+        const amtNum = Number(adjust.sepiaAmount);
+        if (Number.isFinite(amtNum)) {
+          const amt = Math.round(clamp(amtNum, 0, 100));
+          if (amt !== 100) out.sepiaAmount = amt;
+        }
+      }
+    }
     if (adjust.invert === true) out.invert = true;
     return Object.keys(out).length ? out : null;
   }
@@ -607,7 +632,9 @@
     const wVal = (norm.warmth || 0) / 100;
     const vVal = (norm.vignette || 0) / 100;
     const sharpVal = (norm.sharpness || 0) / 100;
-    const doSepia = norm.sepia === true;
+    const sepiaLut = norm.sepia ? (SEPIA_TONE_LUTS.get(norm.sepia) || SEPIA_TONE_LUTS.get('classic')) : null;
+    const sepiaAmt = sepiaLut ? ((norm.sepiaAmount != null ? norm.sepiaAmount : 100) / 100) : 0;
+    const doSepia = !!(sepiaLut && sepiaAmt > 0);
     const doInvert = norm.invert === true;
 
     const hasB = bVal !== 0;
@@ -654,9 +681,18 @@
 
         if (doSepia) {
           const lumIdx = Math.min(255, Math.max(0, Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b))) * 3;
-          r = SEPIA_LUT[lumIdx];
-          g = SEPIA_LUT[lumIdx + 1];
-          b = SEPIA_LUT[lumIdx + 2];
+          const tr = sepiaLut[lumIdx];
+          const tg = sepiaLut[lumIdx + 1];
+          const tb = sepiaLut[lumIdx + 2];
+          if (sepiaAmt >= 1) {
+            r = tr;
+            g = tg;
+            b = tb;
+          } else {
+            r = r + (tr - r) * sepiaAmt;
+            g = g + (tg - g) * sepiaAmt;
+            b = b + (tb - b) * sepiaAmt;
+          }
         }
 
         if (hasS) {
@@ -2744,7 +2780,50 @@
         invertQuickBtn,
         resetAdjustBtn,
       ]);
-      const adjustTools = h('div', { className: 'meme-tools meme-adjust-tools hidden' }, [adjustGrid, adjustActions]);
+      const sepiaToneBtns = new Map();
+      const sepiaToneGroup = h('div', {
+        className: 'meme-tone-group',
+        role: 'group',
+        'aria-label': t('Sepia style'),
+      });
+      for (const tone of SEPIA_TONES) {
+        const swatch = h('span', { className: 'meme-tone-swatch', 'aria-hidden': 'true' });
+        swatch.style.background = tone.swatch;
+        const btn = h('button', {
+          className: 'secondary meme-preset-btn meme-tone-btn',
+          type: 'button',
+          'aria-pressed': 'false',
+        }, [swatch, document.createTextNode(t(tone.label))]);
+        btn.dataset.sepiaTone = tone.id;
+        sepiaToneGroup.append(btn);
+        sepiaToneBtns.set(tone.id, btn);
+      }
+      const sepiaAmtLabel = h('span', {
+        className: 'meme-adjust-label meme-sepia-amt-label',
+        textContent: t('Strength'),
+        title: t('Double-click to reset'),
+      });
+      const sepiaAmtInput = document.createElement('input');
+      sepiaAmtInput.type = 'range';
+      sepiaAmtInput.className = 'meme-adjust-slider';
+      sepiaAmtInput.min = '0';
+      sepiaAmtInput.max = '100';
+      sepiaAmtInput.step = '1';
+      sepiaAmtInput.value = '100';
+      sepiaAmtInput.setAttribute('aria-label', t('Sepia strength'));
+      sepiaAmtInput.dataset.adjust = 'sepiaAmount';
+      const sepiaAmtVal = h('span', { className: 'meme-adjust-val meme-sepia-amt-val', textContent: '100%' });
+      const sepiaAmtRow = h('label', { className: 'meme-adjust-row meme-sepia-amt-row' }, [
+        sepiaAmtLabel,
+        sepiaAmtInput,
+        sepiaAmtVal,
+      ]);
+      const sepiaTray = h('div', { className: 'meme-sepia-tray hidden' }, [sepiaToneGroup, sepiaAmtRow]);
+      const adjustTools = h('div', { className: 'meme-tools meme-adjust-tools hidden' }, [
+        adjustGrid,
+        adjustActions,
+        sepiaTray,
+      ]);
 
       card.append(closeBtn, head, modeSwitch, stageOuter, textTools, cropTools, adjustTools, sizeTools, hintEl, errEl, foot);
       backdrop.append(card);
@@ -2932,7 +3011,8 @@
           if (Number(ctrl.input.value) !== val) ctrl.input.value = String(val);
           ctrl.valEl.textContent = val > 0 ? `+${val}` : String(val);
         }
-        const isSepia = normAdj.sepia === true;
+        const activeSepiaTone = normAdj.sepia || null;
+        const isSepia = !!activeSepiaTone;
         const isBw = normAdj.saturation === -100 && !isSepia;
         const isInvert = normAdj.invert === true;
         bwQuickBtn.classList.toggle('is-active', isBw);
@@ -2940,10 +3020,26 @@
         bwQuickBtn.disabled = busy;
         sepiaQuickBtn.classList.toggle('is-active', isSepia);
         sepiaQuickBtn.setAttribute('aria-pressed', isSepia ? 'true' : 'false');
+        sepiaQuickBtn.setAttribute('aria-expanded', isSepia ? 'true' : 'false');
         sepiaQuickBtn.disabled = busy;
         invertQuickBtn.classList.toggle('is-active', isInvert);
         invertQuickBtn.setAttribute('aria-pressed', isInvert ? 'true' : 'false');
         invertQuickBtn.disabled = busy;
+        const wasTrayHidden = sepiaTray.classList.contains('hidden');
+        sepiaTray.classList.toggle('hidden', !isSepia);
+        for (const [tid, btn] of sepiaToneBtns) {
+          const active = tid === activeSepiaTone;
+          btn.classList.toggle('is-active', active);
+          btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+          btn.disabled = busy;
+        }
+        const curSepiaAmt = normAdj.sepiaAmount != null ? normAdj.sepiaAmount : 100;
+        sepiaAmtInput.disabled = busy || !isSepia;
+        if (Number(sepiaAmtInput.value) !== curSepiaAmt) sepiaAmtInput.value = String(curSepiaAmt);
+        sepiaAmtVal.textContent = curSepiaAmt + '%';
+        if (wasTrayHidden !== !isSepia && mode === 'adjust') {
+          sizeStage();
+        }
         const hasAdj = hasAdjustEdits(adjust);
         resetAdjustBtn.classList.toggle('hidden', !hasAdj);
         resetAdjustBtn.disabled = busy || !hasAdj;
@@ -3901,31 +3997,62 @@
       }
 
       let preBwSaturation = 0;
+      let lastSepiaTone = (adjust && typeof adjust.sepia === 'string' && SEPIA_TONE_SET.has(adjust.sepia))
+        ? adjust.sepia
+        : 'classic';
 
       bwQuickBtn.addEventListener('click', () => {
         if (bwQuickBtn.disabled) return;
         const curSat = (adjust && adjust.saturation != null) ? adjust.saturation : 0;
-        const curSepia = !!(adjust && adjust.sepia === true);
+        const curSepia = !!(adjust && adjust.sepia);
         if (curSat === -100 && !curSepia) {
           applyAdjustPatch({ saturation: preBwSaturation }, true);
         } else {
           if (curSat !== -100) preBwSaturation = curSat;
-          applyAdjustPatch({ saturation: -100, sepia: false }, true);
+          applyAdjustPatch({ saturation: -100, sepia: null, sepiaAmount: null }, true);
         }
       });
 
       sepiaQuickBtn.addEventListener('click', () => {
         if (sepiaQuickBtn.disabled) return;
-        const curSepia = !!(adjust && adjust.sepia === true);
+        const curSepia = !!(adjust && adjust.sepia);
         if (curSepia) {
-          applyAdjustPatch({ sepia: false }, true);
+          applyAdjustPatch({ sepia: null, sepiaAmount: null }, true);
         } else {
           const curSat = (adjust && adjust.saturation != null) ? adjust.saturation : 0;
-          const patch = { sepia: true };
+          const patch = { sepia: lastSepiaTone };
           if (curSat === -100) patch.saturation = preBwSaturation;
           applyAdjustPatch(patch, true);
         }
       });
+
+      for (const [tid, btn] of sepiaToneBtns) {
+        btn.addEventListener('click', () => {
+          if (btn.disabled) return;
+          lastSepiaTone = tid;
+          const curSat = (adjust && adjust.saturation != null) ? adjust.saturation : 0;
+          const patch = { sepia: tid };
+          if (curSat === -100) patch.saturation = preBwSaturation;
+          applyAdjustPatch(patch, true);
+        });
+      }
+
+      sepiaAmtInput.addEventListener('input', () => {
+        if (busy || !adjust || !adjust.sepia) return;
+        const v = Math.round(clamp(Number(sepiaAmtInput.value), 0, 100));
+        applyAdjustPatch({ sepiaAmount: v }, false);
+      });
+      sepiaAmtInput.addEventListener('change', () => {
+        if (busy || !adjust || !adjust.sepia) return;
+        const v = Math.round(clamp(Number(sepiaAmtInput.value), 0, 100));
+        applyAdjustPatch({ sepiaAmount: v }, true);
+      });
+      const resetSepiaAmt = () => {
+        if (busy || !adjust || !adjust.sepia) return;
+        applyAdjustPatch({ sepiaAmount: 100 }, true);
+      };
+      sepiaAmtInput.addEventListener('dblclick', resetSepiaAmt);
+      sepiaAmtLabel.addEventListener('dblclick', resetSepiaAmt);
 
       invertQuickBtn.addEventListener('click', () => {
         if (invertQuickBtn.disabled) return;
@@ -3936,6 +4063,7 @@
       resetAdjustBtn.addEventListener('click', () => {
         if (busy) return;
         preBwSaturation = 0;
+        lastSepiaTone = 'classic';
         adjust = null;
         syncControls();
         drawNow();
@@ -4432,6 +4560,7 @@
     MAX_SIZE_ZOOM,
     SIZE_ZOOM_STEPS,
     ADJUST_FIELDS,
+    SEPIA_TONES,
     isMemeable,
     isGifBytes,
     decodeGif,
