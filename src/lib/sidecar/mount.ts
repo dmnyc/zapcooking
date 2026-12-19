@@ -856,7 +856,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
           <div class="mono-action-row">
             <div class="mono-dock-strip" data-mono="dock-strip" aria-hidden="true"></div>
             <span class="mono-dock-count" data-mono="dock-count" aria-hidden="true"></span>
-            <button type="button" class="mono-cancel" data-mono="cancel" aria-label="Cancel" title="Save draft and clear">Cancel</button>
+            <button type="button" class="mono-cancel" data-mono="cancel" aria-label="Cancel" title="${opts.onClose ? 'Save draft and close' : 'Save draft and clear'}">Cancel</button>
             <button type="button" class="mono-post" data-mono="post" disabled>
               <span class="mono-post-fill" aria-hidden="true"></span>
               <span class="mono-post-label" data-mono="post-label">Post</span>
@@ -2285,7 +2285,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     if (countdownRaf !== null) cancelAnimationFrame(countdownRaf);
     countdownRaf = null;
     cancelBtn.classList.remove('mono-cancel--countdown');
-    cancelBtn.title = 'Save draft and clear';
+    cancelBtn.title = opts.onClose ? 'Save draft and close' : 'Save draft and clear';
     postBtn.classList.remove('mono-post--counting');
     postBtn.style.removeProperty('--fill');
     postLabel.textContent = postLabelText();
@@ -3239,6 +3239,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   postBtn.addEventListener('click', () => void onPost());
   cancelBtn.addEventListener('click', () => {
     if (countdownRaf !== null) stopCountdown();
+    else if (opts.onClose) opts.onClose();
     else saveAndClearComposer();
   });
 
@@ -3464,6 +3465,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       if (!page.querySelector('.compose-drafts-pane')) renderDraftsPane();
     },
     setTab(tab: MonoTab) {
+      closeDraftsPane();
       // Already there: nothing to rebuild (the modal echoes back the tab
       // the composer just reported).
       if (tab === currentTab) return;

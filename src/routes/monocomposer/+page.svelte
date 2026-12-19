@@ -8,6 +8,7 @@
   import { ndk, userPublickey } from '$lib/nostr';
   import { theme } from '$lib/themeStore';
   import { mountMonoComposer, type MonoTab } from '$lib/sidecar/mount';
+  import CreateMenuButton from '../../components/CreateMenuButton.svelte';
   import {
     connectBunker,
     createMonocomposerNdkSigner,
@@ -33,8 +34,9 @@
   let authUser: AuthUser | null = null;
   let activeSigner: MonocomposerSigner | null = null;
   let composerBooted = false;
+  let composerOpen = false;
   let composerContainer: HTMLDivElement | null = null;
-  let composerHandle: { destroy(): void; setTab(tab: MonoTab): void } | null = null;
+  let composerHandle: { destroy(): void; setTab(tab: MonoTab): void; showDrafts(): void } | null = null;
   let mountError = '';
 
   // Sign-in UI state
@@ -55,9 +57,20 @@
   let darkMode = true;
   let dryRun = false;
 
-  $: tabParam = $page.url.searchParams.get('tab');
-  $: activeTab = (TABS.includes(tabParam as MonoTab) ? tabParam : 'notes') as MonoTab;
-  $: if (composerHandle && activeTab) composerHandle.setTab(activeTab);
+  let activeTab: MonoTab = 'notes';
+  let lastTabParam: string | null = null;
+  $: {
+    const nextParam = $page.url.searchParams.get('tab');
+    if (nextParam !== lastTabParam) {
+      lastTabParam = nextParam;
+      if (TABS.includes(nextParam as MonoTab)) {
+        activeTab = nextParam as MonoTab;
+        if (composerOpen && composerHandle) {
+          composerHandle.setTab(activeTab);
+        }
+      }
+    }
+  }
 
   function syncThemeFlag() {
     if (!browser) return;
@@ -198,6 +211,27 @@
     userPublickey.set(user.pubkey);
 
     composerBooted = true;
+    await openComposerOn(activeTab);
+  }
+
+  function closeComposerWindow() {
+    composerHandle?.destroy();
+    composerHandle = null;
+    composerOpen = false;
+  }
+
+  async function openComposerOn(tab: MonoTab, openDraftsPane = false) {
+    activeTab = tab;
+    if (composerOpen && composerHandle) {
+      if (openDraftsPane) {
+        composerHandle.showDrafts();
+      } else {
+        composerHandle.setTab(tab);
+      }
+      return;
+    }
+
+    composerOpen = true;
     mountError = '';
     await tick();
 
@@ -207,8 +241,15 @@
     try {
       composerHandle = await mountMonoComposer(composerContainer, {
         tab: activeTab,
-        live: !dryRun
+        live: !dryRun,
+        onClose: closeComposerWindow,
+        onTabChange: (nextTab) => {
+          activeTab = nextTab;
+        }
       });
+      if (openDraftsPane) {
+        composerHandle.showDrafts();
+      }
     } catch (e) {
       mountError = String((e as Error)?.message || e);
       console.error('[monocomposer] mount failed', e);
@@ -223,12 +264,16 @@
     } catch {
       // ignore
     }
-    if (composerBooted && composerContainer && authUser && activeSigner) {
+    if (composerBooted && composerOpen && composerContainer && authUser && activeSigner) {
       composerHandle?.destroy();
       composerHandle = null;
       composerHandle = await mountMonoComposer(composerContainer, {
         tab: activeTab,
-        live: !dryRun
+        live: !dryRun,
+        onClose: closeComposerWindow,
+        onTabChange: (nextTab) => {
+          activeTab = nextTab;
+        }
       });
     }
   }
@@ -375,6 +420,7 @@
     activeSigner = null;
     composerHandle?.destroy();
     composerHandle = null;
+    composerOpen = false;
     composerBooted = false;
     authUser = null;
     authUrlBanner = '';
@@ -656,7 +702,7 @@
           </p>
         {/if}
       </section>
-    {:else}
+    {:else if composerOpen}
       <div class="mono-composer-shell">
         {#if mountError}
           <p class="mono-mount-error" role="alert">
@@ -665,8 +711,26 @@
         {/if}
         <div bind:this={composerContainer} class="mono-composer-mount"></div>
       </div>
+    {:else}
+      <section class="mono-closed-stage" aria-label="Composer closed">
+        <p class="mono-closed-title">Composer closed</p>
+        <p class="mono-closed-sub">
+          Use the <strong>+</strong> button in the bottom-right corner to open a Post, Recipe,
+          Article, or Drafts.
+        </p>
+      </section>
     {/if}
   </div>
+
+  {#if composerBooted}
+    <CreateMenuButton
+      variant="floating"
+      disableGoLive={true}
+      className={composerOpen ? 'mono-fab mono-fab--composer-open' : 'mono-fab'}
+      onSelectTab={(tab) => void openComposerOn(tab)}
+      onSelectDrafts={() => void openComposerOn(activeTab, true)}
+    />
+  {/if}
 </div>
 
 <style>
@@ -676,6 +740,7 @@
     color: var(--color-text-primary);
     display: flex;
     flex-direction: column;
+    --bottom-nav-height: 0px;
   }
 
   .mono-topbar {
@@ -1029,5 +1094,42 @@
     color: #ef4444;
     font-size: 13px;
     padding: 8px 4px;
+  }
+
+  .mono-closed-stage {
+    max-width: 420px;
+    margin: 96px auto 0;
+    padding: 28px 24px;
+    text-align: center;
+    border-radius: 16px;
+    background: var(--color-bg-secondary);
+    border: 1px dashed var(--color-input-border, rgba(128, 128, 128, 0.3));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .mono-closed-title {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--color-text-primary);
+  }
+
+  .mono-closed-sub {
+    margin: 0;
+    font-size: 13.5px;
+    line-height: 1.5;
+    color: var(--color-text-secondary);
+  }
+
+  :global(.mono-fab) {
+    bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  @media (max-width: 959px) {
+    :global(.mono-fab--composer-open) {
+      display: none !important;
+    }
   }
 </style>
