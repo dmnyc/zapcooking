@@ -83,6 +83,7 @@ import ArrowRightIcon from 'phosphor-svelte/lib/ArrowRight';
 import XCircleIcon from 'phosphor-svelte/lib/XCircle';
 import CheckIcon from 'phosphor-svelte/lib/Check';
 import XIcon from 'phosphor-svelte/lib/X';
+import CaretDownIcon from 'phosphor-svelte/lib/CaretDown';
 import PlusIcon from 'phosphor-svelte/lib/Plus';
 import TextBIcon from 'phosphor-svelte/lib/TextB';
 import TextItalicIcon from 'phosphor-svelte/lib/TextItalic';
@@ -560,18 +561,28 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       from { transform: scale(0.6); opacity: 0; }
       to { transform: none; opacity: 1; }
     }
-    .mono-dock-count {
-      display: none; flex-shrink: 0; font-size: 12px; color: var(--muted, #999);
-      font-variant-numeric: tabular-nums; white-space: nowrap;
-    }
-    .mono-foot.is-docked .mono-dock-count:not(:empty) { display: inline; }
-    .mono-cancel {
-      flex-shrink: 0; min-height: 44px; padding: 0 18px; border-radius: 9999px;
+    .mono-dock-tools {
+      display: none;
+      flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border-radius: 9999px;
       border: 1px solid var(--border);
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      align-items: center; justify-content: center;
       background: var(--velvet-2, rgba(255, 255, 255, 0.06));
-      color: var(--text); font: inherit; font-size: 14px; font-weight: 500;
-      cursor: pointer; white-space: nowrap;
+      color: var(--muted, var(--text)); font: inherit;
+      cursor: pointer;
+      transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .mono-dock-tools:hover {
+      border-color: var(--border-strong, var(--border));
+      color: var(--text);
+    }
+    .mono-foot.is-docked .mono-dock-tools { display: inline-flex; }
+    .mono-cancel {
+      flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border-radius: 9999px;
+      border: 1px solid var(--border);
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--velvet-2, rgba(255, 255, 255, 0.06));
+      color: var(--text); font: inherit;
+      cursor: pointer;
       transition: background-color 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
     }
     .mono-cancel:hover:not(:disabled) {
@@ -995,9 +1006,9 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         <footer class="mono-foot" data-mono="foot">
           <p class="error" data-mono="err"></p>
           <div class="mono-action-row">
+            <button type="button" class="mono-dock-tools" data-mono="dock-tools" aria-label="Jump to tools and bottom" title="Jump to tools"></button>
             <div class="mono-dock-strip" data-mono="dock-strip" aria-hidden="true"></div>
-            <span class="mono-dock-count" data-mono="dock-count" aria-hidden="true"></span>
-            <button type="button" class="mono-cancel" data-mono="cancel" aria-label="Cancel" title="${opts.onClose ? 'Save draft and close' : 'Save draft and clear'}">Cancel</button>
+            <button type="button" class="mono-cancel" data-mono="cancel" aria-label="Cancel" title="${opts.onClose ? 'Save draft and close' : 'Save draft and clear'}"></button>
             <button type="button" class="mono-post" data-mono="post" disabled>
               <span class="mono-post-fill" aria-hidden="true"></span>
               <span class="mono-post-label" data-mono="post-label">Post</span>
@@ -1015,11 +1026,13 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   const errEl = el<HTMLParagraphElement>('err');
   const footEl = el<HTMLElement>('foot');
   const footSentinelEl = el<HTMLElement>('foot-sentinel');
+  const dockToolsBtn = el<HTMLButtonElement>('dock-tools');
   const dockStripEl = el<HTMLElement>('dock-strip');
-  const dockCountEl = el<HTMLElement>('dock-count');
   const postBtn = el<HTMLButtonElement>('post');
   const savedEl = page.querySelector('.compose-saved') as HTMLElement;
   const cancelBtn = el<HTMLButtonElement>('cancel');
+  dockToolsBtn.appendChild(ph(CaretDownIcon, 18, 'bold'));
+  cancelBtn.appendChild(ph(XIcon, 18, 'bold'));
   const postLabel = el('post-label');
   const postLabelFill = el('post-label-fill');
   const RECENT_POSTS_KEY = 'zapcooking_recent_posts';
@@ -2635,6 +2648,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   function startCountdown(secs: number) {
     const started = performance.now();
     cancelBtn.classList.add('mono-cancel--countdown');
+    cancelBtn.setAttribute('aria-label', 'Cancel send');
     cancelBtn.title = 'Cancel send';
     postBtn.classList.add('mono-post--counting');
     const tick = () => {
@@ -2658,6 +2672,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     if (countdownRaf !== null) cancelAnimationFrame(countdownRaf);
     countdownRaf = null;
     cancelBtn.classList.remove('mono-cancel--countdown');
+    cancelBtn.setAttribute('aria-label', 'Cancel');
     cancelBtn.title = opts.onClose ? 'Save draft and close' : 'Save draft and clear';
     postBtn.classList.remove('mono-post--counting');
     postBtn.style.removeProperty('--fill');
@@ -3397,14 +3412,10 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     if (currentTab === 'reads') {
       const words = (articleForm.body.match(/\S+/g) || []).length;
       countEl.textContent = `${words} words · ${Math.max(1, Math.ceil(words / 220))} min read`;
-      dockCountEl.textContent = '';
     } else if (currentTab === 'notes' || currentTab === 'polls') {
-      const len = String(editorApi.getText().length);
-      countEl.textContent = len;
-      dockCountEl.textContent = currentTab === 'notes' ? len : '';
+      countEl.textContent = String(editorApi.getText().length);
     } else {
       countEl.textContent = '';
-      dockCountEl.textContent = '';
     }
   }
 
@@ -3640,6 +3651,12 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     }
   }
 
+  dockToolsBtn.addEventListener('click', () => {
+    const behavior: ScrollBehavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? 'auto'
+      : 'smooth';
+    sheetEl.scrollIntoView({ block: 'end', behavior });
+  });
   postBtn.addEventListener('click', () => void onPost());
   cancelBtn.addEventListener('click', () => {
     if (countdownRaf !== null) stopCountdown();

@@ -538,8 +538,16 @@
 <div class="mono-standalone">
   <header class="mono-topbar">
     <div class="mono-brand">
-      <span class="mono-brand-mark" aria-hidden="true">🍳</span>
-      <span class="mono-brand-name">zap.cooking</span>
+      <img
+        src="/zapcooking-text-light.svg"
+        alt="Zap Cooking"
+        class="mono-brand-logo mono-brand-logo--light"
+      />
+      <img
+        src="/zapcooking-text-dark.svg"
+        alt="Zap Cooking"
+        class="mono-brand-logo mono-brand-logo--dark"
+      />
       <span class="mono-brand-pill">Monocomposer</span>
     </div>
 
@@ -762,18 +770,32 @@
   .mono-brand {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
+    gap: 10px;
   }
 
-  .mono-brand-mark {
-    font-size: 18px;
-    line-height: 1;
+  .mono-brand-logo {
+    height: 14px;
+    width: auto;
+    display: block;
+    flex-shrink: 0;
   }
 
-  .mono-brand-name {
-    font-weight: 700;
-    font-size: 15px;
-    letter-spacing: -0.01em;
+  .mono-brand-logo--dark {
+    display: none;
+  }
+
+  :global(.dark) .mono-brand-logo--light {
+    display: none;
+  }
+
+  :global(.dark) .mono-brand-logo--dark {
+    display: block;
+  }
+
+  @media (max-width: 480px) {
+    .mono-brand-logo {
+      height: 12px;
+    }
   }
 
   .mono-brand-pill {
