@@ -547,9 +547,9 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     /* An upload in progress stripes the Media button (Sidecar's
        .compose-add.is-uploading); each file holds its place in the strip
        as its own picture, grayed, with the word over it. */
-    .mono-seg.is-uploading, .mono-thumb-uploading { position: relative; overflow: hidden; cursor: progress; }
-    .mono-seg.is-uploading:disabled { opacity: 1; }
-    .mono-seg.is-uploading::after {
+    .mono-seg.is-uploading, .mono-lf-drop.is-uploading, .mono-lf-tool.is-uploading, .mono-thumb-uploading { position: relative; overflow: hidden; cursor: progress; }
+    .mono-seg.is-uploading:disabled, .mono-lf-drop.is-uploading:disabled, .mono-lf-tool.is-uploading:disabled { opacity: 1; }
+    .mono-seg.is-uploading::after, .mono-lf-drop.is-uploading::after, .mono-lf-tool.is-uploading::after {
       content: ''; position: absolute; inset: 0; pointer-events: none;
       background: repeating-linear-gradient(-45deg, rgba(var(--accent-rgb), 0.24) 0 8px, transparent 8px 16px);
       background-size: 22.63px 22.63px;
@@ -638,6 +638,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     .compose-thumb-alt.is-open { outline: 2px solid var(--lav); outline-offset: 1px; }
     @media (prefers-reduced-motion: reduce) {
       .mono-seg.is-uploading::after,
+      .mono-lf-drop.is-uploading::after,
+      .mono-lf-tool.is-uploading::after,
       .mono-dock-tile.is-new { animation: none; }
     }
     /* Button tabs: the kind row is Sidecar's segmented switch at full
@@ -1155,6 +1157,214 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       color: var(--ink);
       border-color: var(--ink-2, var(--muted));
     }
+    /* Recipes & Reads: boxed title input (smaller display font so the box outline reads clearly)
+       and interactive cover photo/image media picker. */
+    .mono-lf-title {
+      width: 100%;
+      box-sizing: border-box;
+      background: var(--bg-2, #191a1c);
+      border: 1px solid var(--border, #333);
+      border-radius: 10px;
+      color: var(--text, #fff);
+      font-family: var(--font-display, Georgia, serif);
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1.3;
+      padding: 10px 14px;
+      margin: 4px 0 12px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .mono-lf-title::placeholder {
+      color: var(--muted, #888);
+      font-weight: 500;
+    }
+    .mono-lf-title:focus {
+      border-color: var(--accent, var(--orange, #f97316));
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #f97316) 22%, transparent);
+    }
+    .mono-lf-cover-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin: 6px 0 14px;
+    }
+    .mono-lf-drop {
+      appearance: none;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      box-sizing: border-box;
+      text-align: start;
+      padding: 14px 16px;
+      border: 1.5px dashed var(--border-strong, var(--border, #444));
+      border-radius: 12px;
+      background: var(--bg-2, rgba(255, 255, 255, 0.02));
+      color: var(--muted, #999);
+      font: inherit;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+    }
+    .mono-lf-drop:hover,
+    .mono-lf-drop.drop-target {
+      border-color: var(--accent, var(--orange, #f97316));
+      background: color-mix(in srgb, var(--accent, #f97316) 7%, var(--bg-2, transparent));
+      color: var(--text);
+    }
+    .mono-lf-drop[hidden] { display: none; }
+    .mono-lf-drop-ico {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--accent, #f97316) 14%, transparent);
+      color: var(--accent, var(--orange, #f97316));
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .mono-lf-drop-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .mono-lf-drop-text strong {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .mono-lf-drop-text span {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+    .mono-lf-cover {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1.91 / 1;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--bg-2, #191a1c);
+    }
+    .mono-lf-cover[hidden] { display: none; }
+    .mono-lf-cover.drop-target {
+      outline: 2px dashed var(--accent, #f97316);
+      outline-offset: -2px;
+    }
+    .mono-lf-cover > img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .mono-lf-cover-chip {
+      position: absolute;
+      bottom: 10px;
+      inset-inline-start: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(12, 10, 14, 0.76);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      color: #fff;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .mono-lf-cover-actions {
+      position: absolute;
+      top: 10px;
+      inset-inline-end: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .mono-lf-cover-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(12, 10, 14, 0.78);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      color: #fff;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mono-lf-cover-btn:hover { background: rgba(12, 10, 14, 0.92); }
+    .mono-lf-cover-btn--icon { width: 30px; padding: 0; }
+    .mono-lf-disclose {
+      align-self: flex-start;
+      appearance: none;
+      background: none;
+      border: none;
+      padding: 2px 0;
+      color: var(--muted);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .mono-lf-disclose:hover { color: var(--text); }
+    .mono-lf-disclose[hidden] { display: none; }
+    .mono-lf-url-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .mono-lf-url-row[hidden] { display: none; }
+    .mono-lf-url-row input {
+      flex: 1 1 auto;
+      min-width: 0;
+      box-sizing: border-box;
+      background: var(--bg-2, #191a1c);
+      border: 1px solid var(--border, #333);
+      border-radius: 10px;
+      padding: 8px 11px;
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+    }
+    .mono-lf-url-add {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--bg-2);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .mono-lf-url-add:hover { border-color: var(--accent, #f97316); color: var(--accent, #f97316); }
+    .mono-lf-err {
+      font-size: 12px;
+      color: var(--red, #ef4444);
+      line-height: 1.35;
+    }
+    .mono-lf-err:empty { display: none; }
+    @media (max-width: 520px) {
+      .mono-lf-title {
+        font-size: 20px;
+        padding: 9px 12px;
+      }
+    }
   `;
   // Defaults (:root, now :scope) land on both .mono-root and .meme-overlay;
   // [data-theme="zapcooking"] on the page element and Memeify overlay
@@ -1388,10 +1598,10 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   }
 
   const recipeHasContent = () =>
-    !!(recipeForm.name.trim() || recipeForm.summary.trim() || recipeForm.ingredients.length ||
+    !!(recipeForm.name.trim() || recipeForm.cover || recipeForm.summary.trim() || recipeForm.ingredients.length ||
       recipeForm.directions.length || recipeForm.notes.trim());
   const articleHasContent = () =>
-    !!(articleForm.title.trim() || articleForm.body.trim() || articleForm.summary.trim());
+    !!(articleForm.title.trim() || articleForm.cover || articleForm.body.trim() || articleForm.summary.trim());
   const currentTabHasContent = () =>
     currentTab === 'recipes'
       ? recipeHasContent()
@@ -4007,29 +4217,230 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     return area;
   }
 
-  function coverDrop(kind: string): HTMLElement {
-    const box = document.createElement('div');
-    box.style.cssText =
-      'border:1px dashed var(--border,#444);border-radius:12px;padding:18px;text-align:center;color:var(--muted,#999);font-size:13px;margin:10px 0';
-    box.textContent = `Add a cover ${kind} — shown at the top and in link previews (upload lands with the media port)`;
-    return box;
+  function coverPicker(optsCover: {
+    kind: 'photo' | 'image';
+    getUrl: () => string;
+    setUrl: (url: string) => void;
+  }): HTMLElement {
+    const { kind, getUrl, setUrl } = optsCover;
+    const labelNoun = kind === 'photo' ? 'cover photo' : 'cover image';
+    const badgeText = kind === 'photo' ? 'Cover photo' : 'Cover image';
+    const wrap = document.createElement('div');
+    wrap.className = 'mono-lf-cover-wrap';
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*';
+    fileInput.hidden = true;
+
+    const dropBtn = document.createElement('button');
+    dropBtn.type = 'button';
+    dropBtn.className = 'mono-lf-drop';
+    const ico = document.createElement('span');
+    ico.className = 'mono-lf-drop-ico';
+    ico.appendChild(ph(ImageIcon, 20));
+    const textCol = document.createElement('span');
+    textCol.className = 'mono-lf-drop-text';
+    const strong = document.createElement('strong');
+    strong.textContent = `Add a ${labelNoun}`;
+    const sub = document.createElement('span');
+    sub.textContent = 'Click to upload or drop an image — shown at the top and in link previews';
+    textCol.append(strong, sub);
+    dropBtn.append(ico, textCol);
+
+    const coverBox = document.createElement('div');
+    coverBox.className = 'mono-lf-cover';
+    coverBox.hidden = true;
+
+    const urlToggle = document.createElement('button');
+    urlToggle.type = 'button';
+    urlToggle.className = 'mono-lf-disclose';
+    urlToggle.textContent = 'Or paste an image URL';
+
+    const urlRow = document.createElement('div');
+    urlRow.className = 'mono-lf-url-row';
+    urlRow.hidden = true;
+    const urlInput = document.createElement('input');
+    urlInput.type = 'url';
+    urlInput.placeholder = 'https://…';
+    urlInput.setAttribute('aria-label', `Paste ${labelNoun} URL`);
+    const urlAdd = document.createElement('button');
+    urlAdd.type = 'button';
+    urlAdd.className = 'mono-lf-url-add';
+    urlAdd.textContent = 'Use link';
+    urlRow.append(urlInput, urlAdd);
+
+    const coverErr = document.createElement('div');
+    coverErr.className = 'mono-lf-err';
+    coverErr.setAttribute('role', 'status');
+
+    let busy = false;
+
+    const paint = () => {
+      const current = getUrl().trim();
+      if (current) {
+        dropBtn.hidden = true;
+        urlToggle.hidden = true;
+        urlRow.hidden = true;
+        coverBox.hidden = false;
+        coverBox.replaceChildren();
+        const img = document.createElement('img');
+        img.src = current;
+        img.alt = badgeText;
+        img.decoding = 'async';
+        const chip = document.createElement('span');
+        chip.className = 'mono-lf-cover-chip';
+        chip.append(ph(ImageIcon, 13), document.createTextNode(badgeText));
+        const actions = document.createElement('div');
+        actions.className = 'mono-lf-cover-actions';
+        const replaceBtn = document.createElement('button');
+        replaceBtn.type = 'button';
+        replaceBtn.className = 'mono-lf-cover-btn';
+        replaceBtn.textContent = busy ? 'Uploading…' : 'Replace';
+        replaceBtn.disabled = busy;
+        replaceBtn.addEventListener('click', () => fileInput.click());
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'mono-lf-cover-btn mono-lf-cover-btn--icon';
+        removeBtn.title = `Remove ${labelNoun}`;
+        removeBtn.setAttribute('aria-label', `Remove ${labelNoun}`);
+        removeBtn.disabled = busy;
+        removeBtn.appendChild(ph(XIcon, 14));
+        removeBtn.addEventListener('click', () => {
+          coverErr.textContent = '';
+          setUrl('');
+          draftSaveSoon();
+          paintNeed();
+          refreshPostState();
+          paint();
+        });
+        actions.append(replaceBtn, removeBtn);
+        coverBox.append(img, chip, actions);
+      } else {
+        coverBox.hidden = true;
+        coverBox.replaceChildren();
+        dropBtn.hidden = false;
+        dropBtn.disabled = busy;
+        dropBtn.classList.toggle('is-uploading', busy);
+        strong.textContent = busy ? `Uploading ${labelNoun}…` : `Add a ${labelNoun}`;
+        sub.textContent = busy
+          ? 'Sending to your media server'
+          : 'Click to upload or drop an image — shown at the top and in link previews';
+        urlToggle.hidden = busy;
+      }
+    };
+
+    async function handleFile(file: File | null | undefined) {
+      if (!file || busy) return;
+      if (!file.type.startsWith('image/')) {
+        coverErr.textContent = 'Please choose an image file.';
+        return;
+      }
+      const pubkey = me();
+      if (!pubkey) {
+        coverErr.textContent = 'Sign in to upload a cover image.';
+        return;
+      }
+      coverErr.textContent = '';
+      busy = true;
+      uploadsInFlight++;
+      refreshPostState();
+      paint();
+      try {
+        const info: Record<string, unknown> = {};
+        const url = await composer.uploadMedia(file, pubkey, { info });
+        setUrl(url);
+        urlInput.value = '';
+        urlRow.hidden = true;
+        draftSaveSoon();
+        paintNeed();
+      } catch (e) {
+        coverErr.replaceChildren(...SidecarCore.uploadErrorParts(e));
+        showToast('error', (e as Error)?.message || `Could not upload ${labelNoun}.`);
+      } finally {
+        busy = false;
+        uploadsInFlight = Math.max(0, uploadsInFlight - 1);
+        refreshPostState();
+        paint();
+      }
+    }
+
+    const bindDrop = (target: HTMLElement) => {
+      target.addEventListener('dragover', (e) => {
+        if (!e.dataTransfer?.types?.includes('Files')) return;
+        e.preventDefault();
+        target.classList.add('drop-target');
+      });
+      target.addEventListener('dragleave', () => target.classList.remove('drop-target'));
+      target.addEventListener('drop', (e) => {
+        e.preventDefault();
+        target.classList.remove('drop-target');
+        const f = e.dataTransfer?.files?.[0];
+        if (f) void handleFile(f);
+      });
+    };
+    bindDrop(dropBtn);
+    bindDrop(coverBox);
+
+    dropBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      const f = fileInput.files?.[0];
+      fileInput.value = '';
+      if (f) void handleFile(f);
+    });
+
+    urlToggle.addEventListener('click', () => {
+      urlRow.hidden = !urlRow.hidden;
+      if (!urlRow.hidden) urlInput.focus();
+    });
+    const commitUrl = () => {
+      const raw = urlInput.value.trim();
+      if (!raw) return;
+      if (!/^https?:\/\/\S+$/i.test(raw)) {
+        coverErr.textContent = 'Enter a valid http:// or https:// image URL.';
+        return;
+      }
+      coverErr.textContent = '';
+      setUrl(raw);
+      urlInput.value = '';
+      urlRow.hidden = true;
+      draftSaveSoon();
+      paintNeed();
+      refreshPostState();
+      paint();
+    };
+    urlAdd.addEventListener('click', commitUrl);
+    urlInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitUrl();
+      }
+    });
+
+    paint();
+    wrap.append(coverBox, dropBtn, urlToggle, urlRow, coverErr, fileInput);
+    return wrap;
   }
 
   function buildRecipePane(): HTMLElement {
     const pane = document.createElement('div');
     const title = document.createElement('input');
     title.type = 'text';
+    title.className = 'mono-lf-title';
     title.placeholder = 'Recipe name';
+    title.setAttribute('aria-label', 'Recipe name');
     title.value = recipeForm.name;
-    title.style.cssText =
-      'width:100%;box-sizing:border-box;background:transparent;border:none;border-bottom:1px solid var(--border,#333);color:var(--text,#fff);font-family:var(--font-display,Georgia,serif);font-size:32px;padding:4px 0;margin:4px 0 12px';
     title.addEventListener('input', () => {
       recipeForm.name = title.value;
       draftSaveSoon();
       paintNeed();
     });
     pane.appendChild(title);
-    pane.appendChild(coverDrop('photo'));
+    pane.appendChild(coverPicker({
+      kind: 'photo',
+      getUrl: () => recipeForm.cover,
+      setUrl: (url) => { recipeForm.cover = url; }
+    }));
     pane.appendChild(field('Summary', areaInput('What makes this one worth making', recipeForm.summary, (v) => (recipeForm.summary = v))));
     const times = document.createElement('div');
     times.style.cssText = 'display:flex;gap:10px';
@@ -4127,17 +4538,22 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     const pane = document.createElement('div');
     const title = document.createElement('input');
     title.type = 'text';
-    title.placeholder = 'Title';
+    title.className = 'mono-lf-title';
+    title.placeholder = 'Article title';
+    title.setAttribute('aria-label', 'Article title');
     title.value = articleForm.title;
-    title.style.cssText =
-      'width:100%;box-sizing:border-box;background:transparent;border:none;border-bottom:1px solid var(--border,#333);color:var(--text,#fff);font-family:var(--font-display,Georgia,serif);font-size:32px;padding:4px 0;margin:4px 0 12px';
     title.addEventListener('input', () => {
       articleForm.title = title.value;
       draftSaveSoon();
+      paintNeed();
       refreshPostState();
     });
     pane.appendChild(title);
-    pane.appendChild(coverDrop('image'));
+    pane.appendChild(coverPicker({
+      kind: 'image',
+      getUrl: () => articleForm.cover,
+      setUrl: (url) => { articleForm.cover = url; }
+    }));
     pane.appendChild(field('Summary', areaInput('A sentence or two that readers see before they open it', articleForm.summary, (v) => (articleForm.summary = v))));
     pane.appendChild(field('Topics', textInput('Add a topic', '', (v) => {
       if (v.endsWith(' ') && v.trim()) {
@@ -4152,6 +4568,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     const body = areaInput('Write your article. Markdown works: **bold**, ## headings, > quotes.', articleForm.body, (v) => {
       articleForm.body = v;
       paintCount();
+      paintNeed();
       draftSaveSoon();
     }, 14);
     body.style.minHeight = '280px';
@@ -4161,23 +4578,108 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       body.value = body.value.slice(0, at) + before + body.value.slice(at, end) + after + body.value.slice(end);
       body.focus();
       articleForm.body = body.value;
+      paintCount();
+      paintNeed();
       draftSaveSoon();
     };
-    for (const [Icon, title, before, after] of [
+    for (const [Icon, label, before, after] of [
       [TextBIcon, 'Bold', '**', '**'],
       [TextItalicIcon, 'Italic', '_', '_'],
       [TextHTwoIcon, 'Heading', '## ', ''],
       [QuotesIcon, 'Quote', '> ', ''],
       [ListBulletsIcon, 'Bulleted list', '- ', ''],
       [ListNumbersIcon, 'Numbered list', '1. ', ''],
-      [CodeIcon, 'Code', '`', '`'],
-      [ImageIcon, 'Picture by address', '![](', ')']
+      [CodeIcon, 'Code', '`', '`']
     ] as [ComponentType, string, string, string][]) {
-      const b = iconButton(Icon, title);
+      const b = iconButton(Icon, label);
       b.addEventListener('click', () => wrapSelection(before, after));
       toolbar.appendChild(b);
     }
-    pane.append(toolbar, body);
+
+    // Inline image upload via the same media port used by Notes & cover pickers.
+    const bodyFileInput = document.createElement('input');
+    bodyFileInput.type = 'file';
+    bodyFileInput.accept = 'image/*';
+    bodyFileInput.multiple = true;
+    bodyFileInput.hidden = true;
+    const imgToolBtn = iconButton(ImageIcon, 'Upload image', 'tool-btn mono-icon-btn mono-lf-tool');
+    let bodyUploads = 0;
+
+    async function uploadInlineImage(file: File) {
+      if (!file.type.startsWith('image/')) return;
+      const pubkey = me();
+      if (!pubkey) {
+        showToast('error', 'Sign in to upload images.');
+        return;
+      }
+      const safeName = (file.name || 'image').replace(/[\[\]()\r\n]/g, '');
+      const token = `![Uploading ${safeName}…]()`;
+      const at = body.selectionStart ?? body.value.length;
+      const end = body.selectionEnd ?? at;
+      const before = body.value.slice(0, at);
+      const after = body.value.slice(end);
+      const lead = !before ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+      const trail = !after ? '\n\n' : after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+      const block = `${lead}${token}${trail}`;
+      body.value = before + block + after;
+      const nextPos = before.length + block.length;
+      body.setSelectionRange(nextPos, nextPos);
+      articleForm.body = body.value;
+      paintCount();
+      paintNeed();
+      draftSaveSoon();
+
+      bodyUploads++;
+      uploadsInFlight++;
+      imgToolBtn.classList.add('is-uploading');
+      refreshPostState();
+      try {
+        const info: Record<string, unknown> = {};
+        const url = await composer.uploadMedia(file, pubkey, { info });
+        body.value = body.value.replace(token, `![](${url})`);
+        articleForm.body = body.value;
+        paintCount();
+        paintNeed();
+        draftSaveSoon();
+      } catch (e) {
+        body.value = body.value.replace(block, lead && trail ? '\n' : '').replace(token, '');
+        articleForm.body = body.value;
+        errEl.replaceChildren(...SidecarCore.uploadErrorParts(e));
+        showToast('error', (e as Error)?.message || 'Could not upload image.');
+        paintCount();
+        paintNeed();
+      } finally {
+        bodyUploads = Math.max(0, bodyUploads - 1);
+        uploadsInFlight = Math.max(0, uploadsInFlight - 1);
+        if (!bodyUploads) imgToolBtn.classList.remove('is-uploading');
+        refreshPostState();
+      }
+    }
+
+    imgToolBtn.addEventListener('click', () => bodyFileInput.click());
+    bodyFileInput.addEventListener('change', () => {
+      const files = Array.from(bodyFileInput.files || []);
+      bodyFileInput.value = '';
+      for (const f of files) void uploadInlineImage(f);
+    });
+    body.addEventListener('paste', (e) => {
+      const files = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith('image/'));
+      if (!files.length) return;
+      e.preventDefault();
+      for (const f of files) void uploadInlineImage(f);
+    });
+    body.addEventListener('dragover', (e) => {
+      if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+    });
+    body.addEventListener('drop', (e) => {
+      const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type.startsWith('image/'));
+      if (!files.length) return;
+      e.preventDefault();
+      for (const f of files) void uploadInlineImage(f);
+    });
+
+    toolbar.appendChild(imgToolBtn);
+    pane.append(toolbar, bodyFileInput, body);
     return pane;
   }
 
