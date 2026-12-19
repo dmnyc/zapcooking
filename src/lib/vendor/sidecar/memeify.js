@@ -85,7 +85,22 @@
     { key: 'saturation', label: 'Saturation', min: -100, max: 100, def: 0 },
     { key: 'warmth', label: 'Warmth', min: -100, max: 100, def: 0 },
     { key: 'vignette', label: 'Vignette', min: 0, max: 100, def: 0 },
+    { key: 'sharpness', label: 'Sharpness', min: 0, max: 100, def: 0 },
   ];
+
+  // Classic darkroom sepia curve (matches Sidecar #837 Classic quadratic Bezier LUT:
+  // shadow [24, 15, 8] -> mid [142, 108, 74] -> highlight [250, 240, 222]).
+  const SEPIA_LUT = new Uint8Array(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const u = i / 255;
+    const inv = 1 - u;
+    const w0 = inv * inv;
+    const w1 = 2 * inv * u;
+    const w2 = u * u;
+    SEPIA_LUT[i * 3] = Math.min(255, Math.max(0, Math.round(w0 * 24 + w1 * 142 + w2 * 250)));
+    SEPIA_LUT[i * 3 + 1] = Math.min(255, Math.max(0, Math.round(w0 * 15 + w1 * 108 + w2 * 240)));
+    SEPIA_LUT[i * 3 + 2] = Math.min(255, Math.max(0, Math.round(w0 * 8 + w1 * 74 + w2 * 222)));
+  }
 
   const MEME_FONTS = [
     { id: 'oswald', label: 'Oswald', family: 'Oswald', weight: 700 },
@@ -558,7 +573,7 @@
     return Array.isArray(boxes) && boxes.some((b) => b && typeof b.text === 'string' && b.text.trim().length > 0);
   }
 
-  // ---- Photo adjustments (brightness, contrast, saturation, warmth, vignette) ----
+  // ---- Photo adjustments (brightness, contrast, saturation, warmth, vignette, sharpness + sepia/invert) ----
 
   function normalizeAdjust(adjust) {
     if (!adjust || typeof adjust !== 'object') return null;
@@ -571,6 +586,8 @@
       const val = Math.round(clamp(num, f.min, f.max));
       if (val !== f.def) out[f.key] = val;
     }
+    if (adjust.sepia === true) out.sepia = true;
+    if (adjust.invert === true) out.invert = true;
     return Object.keys(out).length ? out : null;
   }
 
@@ -578,8 +595,9 @@
     return normalizeAdjust(adjust) !== null;
   }
 
-  // Applies brightness, contrast, warmth, saturation, and elliptical vignette in-place
-  // on an RGBA pixel buffer. Alpha is preserved and captions draw afterwards so text stays crisp.
+  // Applies brightness, contrast, warmth, sepia, saturation, invert, elliptical vignette,
+  // and optional 3x3 unsharp-mask sharpness in-place on an RGBA pixel buffer.
+  // Alpha is preserved and captions draw afterwards so text stays crisp.
   function applyAdjustFilter(rgba, width, height, adjust) {
     const norm = normalizeAdjust(adjust);
     if (!norm || !rgba || !rgba.length) return rgba;
@@ -588,6 +606,9 @@
     const sVal = (norm.saturation || 0) / 100;
     const wVal = (norm.warmth || 0) / 100;
     const vVal = (norm.vignette || 0) / 100;
+    const sharpVal = (norm.sharpness || 0) / 100;
+    const doSepia = norm.sepia === true;
+    const doInvert = norm.invert === true;
 
     const hasB = bVal !== 0;
     const bOffset = bVal * 55;
@@ -601,67 +622,150 @@
     const vStrength = vVal * 0.68;
     const invHalfW = hasV ? 2 / width : 0;
     const invHalfH = hasV ? 2 / height : 0;
+    const hasPerPixel = hasB || hasC || hasW || doSepia || hasS || doInvert || hasV;
 
-    for (let i = 0, p = 0; i < rgba.length; i += 4, p++) {
-      if (rgba[i + 3] === 0) continue;
-      let r = rgba[i];
-      let g = rgba[i + 1];
-      let b = rgba[i + 2];
+    if (hasPerPixel) {
+      for (let i = 0, p = 0; i < rgba.length; i += 4, p++) {
+        if (rgba[i + 3] === 0) continue;
+        let r = rgba[i];
+        let g = rgba[i + 1];
+        let b = rgba[i + 2];
 
-      if (hasB) {
-        r = r * bGain + bOffset;
-        g = g * bGain + bOffset;
-        b = b * bGain + bOffset;
-      }
-
-      if (hasC) {
-        r = 128 + (r - 128) * cFactor;
-        g = 128 + (g - 128) * cFactor;
-        b = 128 + (b - 128) * cFactor;
-      }
-
-      if (hasW) {
-        const lumN = clamp((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255, 0, 1);
-        const t = 2 * lumN - 1;
-        const wScale = 1 - t * t * t * t;
-        r += wVal * 28 * wScale;
-        g += wVal * 6 * wScale;
-        b -= wVal * 28 * wScale;
-      }
-
-      if (hasS) {
-        const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-        if (sat <= 0) {
-          r = lum;
-          g = lum;
-          b = lum;
-        } else {
-          r = lum + (r - lum) * sat;
-          g = lum + (g - lum) * sat;
-          b = lum + (b - lum) * sat;
+        if (hasB) {
+          r = r * bGain + bOffset;
+          g = g * bGain + bOffset;
+          b = b * bGain + bOffset;
         }
-      }
 
-      if (hasV) {
-        const px = p % width;
-        const py = (p - px) / width;
-        const dx = (px + 0.5) * invHalfW - 1;
-        const dy = (py + 0.5) * invHalfH - 1;
-        const dist = Math.sqrt(dx * dx + dy * dy);
-        if (dist > 0.45) {
-          const u = clamp((dist - 0.45) / 0.964, 0, 1);
-          const falloff = u * u * (3 - 2 * u);
-          const mul = 1 - falloff * vStrength;
-          r *= mul;
-          g *= mul;
-          b *= mul;
+        if (hasC) {
+          r = 128 + (r - 128) * cFactor;
+          g = 128 + (g - 128) * cFactor;
+          b = 128 + (b - 128) * cFactor;
         }
-      }
 
-      rgba[i] = r <= 0 ? 0 : r >= 255 ? 255 : Math.round(r);
-      rgba[i + 1] = g <= 0 ? 0 : g >= 255 ? 255 : Math.round(g);
-      rgba[i + 2] = b <= 0 ? 0 : b >= 255 ? 255 : Math.round(b);
+        if (hasW) {
+          const lumN = clamp((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255, 0, 1);
+          const t = 2 * lumN - 1;
+          const wScale = 1 - t * t * t * t;
+          r += wVal * 28 * wScale;
+          g += wVal * 6 * wScale;
+          b -= wVal * 28 * wScale;
+        }
+
+        if (doSepia) {
+          const lumIdx = Math.min(255, Math.max(0, Math.round(0.2126 * r + 0.7152 * g + 0.0722 * b))) * 3;
+          r = SEPIA_LUT[lumIdx];
+          g = SEPIA_LUT[lumIdx + 1];
+          b = SEPIA_LUT[lumIdx + 2];
+        }
+
+        if (hasS) {
+          const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          if (sat <= 0) {
+            r = lum;
+            g = lum;
+            b = lum;
+          } else {
+            r = lum + (r - lum) * sat;
+            g = lum + (g - lum) * sat;
+            b = lum + (b - lum) * sat;
+          }
+        }
+
+        if (doInvert) {
+          r = 255 - r;
+          g = 255 - g;
+          b = 255 - b;
+        }
+
+        if (hasV) {
+          const px = p % width;
+          const py = (p - px) / width;
+          const dx = (px + 0.5) * invHalfW - 1;
+          const dy = (py + 0.5) * invHalfH - 1;
+          const dist = Math.sqrt(dx * dx + dy * dy);
+          if (dist > 0.45) {
+            const u = clamp((dist - 0.45) / 0.964, 0, 1);
+            const falloff = u * u * (3 - 2 * u);
+            const mul = 1 - falloff * vStrength;
+            r *= mul;
+            g *= mul;
+            b *= mul;
+          }
+        }
+
+        rgba[i] = r <= 0 ? 0 : r >= 255 ? 255 : Math.round(r);
+        rgba[i + 1] = g <= 0 ? 0 : g >= 255 ? 255 : Math.round(g);
+        rgba[i + 2] = b <= 0 ? 0 : b >= 255 ? 255 : Math.round(b);
+      }
     }
+
+    // 3x3 Gaussian-weighted unsharp mask (skips fully transparent pixels and avoids
+    // bleeding transparent-neighbor RGB into opaque PNG edges).
+    if (sharpVal > 0 && width >= 3 && height >= 3) {
+      const src = new Uint8ClampedArray(rgba);
+      const amount = sharpVal * 1.8;
+      const stride = width * 4;
+      for (let y = 0; y < height; y++) {
+        const y0 = y > 0 ? (y - 1) * stride : 0;
+        const y1 = y * stride;
+        const y2 = y + 1 < height ? (y + 1) * stride : y1;
+        for (let x = 0; x < width; x++) {
+          const cIdx = y1 + x * 4;
+          if (src[cIdx + 3] === 0) continue;
+          const x0 = x > 0 ? (x - 1) * 4 : 0;
+          const x1 = x * 4;
+          const x2 = x + 1 < width ? (x + 1) * 4 : x1;
+
+          const cr = src[cIdx];
+          const cg = src[cIdx + 1];
+          const cb = src[cIdx + 2];
+
+          const i00 = y0 + x0; const i01 = y0 + x1; const i02 = y0 + x2;
+          const i10 = y1 + x0;                      const i12 = y1 + x2;
+          const i20 = y2 + x0; const i21 = y2 + x1; const i22 = y2 + x2;
+
+          const r00 = src[i00 + 3] ? src[i00] : cr;
+          const r01 = src[i01 + 3] ? src[i01] : cr;
+          const r02 = src[i02 + 3] ? src[i02] : cr;
+          const r10 = src[i10 + 3] ? src[i10] : cr;
+          const r12 = src[i12 + 3] ? src[i12] : cr;
+          const r20 = src[i20 + 3] ? src[i20] : cr;
+          const r21 = src[i21 + 3] ? src[i21] : cr;
+          const r22 = src[i22 + 3] ? src[i22] : cr;
+          const blurR = (r00 + (r01 << 1) + r02 + (r10 << 1) + (cr << 2) + (r12 << 1) + r20 + (r21 << 1) + r22) * 0.0625;
+
+          const g00 = src[i00 + 3] ? src[i00 + 1] : cg;
+          const g01 = src[i01 + 3] ? src[i01 + 1] : cg;
+          const g02 = src[i02 + 3] ? src[i02 + 1] : cg;
+          const g10 = src[i10 + 3] ? src[i10 + 1] : cg;
+          const g12 = src[i12 + 3] ? src[i12 + 1] : cg;
+          const g20 = src[i20 + 3] ? src[i20 + 1] : cg;
+          const g21 = src[i21 + 3] ? src[i21 + 1] : cg;
+          const g22 = src[i22 + 3] ? src[i22 + 1] : cg;
+          const blurG = (g00 + (g01 << 1) + g02 + (g10 << 1) + (cg << 2) + (g12 << 1) + g20 + (g21 << 1) + g22) * 0.0625;
+
+          const b00 = src[i00 + 3] ? src[i00 + 2] : cb;
+          const b01 = src[i01 + 3] ? src[i01 + 2] : cb;
+          const b02 = src[i02 + 3] ? src[i02 + 2] : cb;
+          const b10 = src[i10 + 3] ? src[i10 + 2] : cb;
+          const b12 = src[i12 + 3] ? src[i12 + 2] : cb;
+          const b20 = src[i20 + 3] ? src[i20 + 2] : cb;
+          const b21 = src[i21 + 3] ? src[i21 + 2] : cb;
+          const b22 = src[i22 + 3] ? src[i22 + 2] : cb;
+          const blurB = (b00 + (b01 << 1) + b02 + (b10 << 1) + (cb << 2) + (b12 << 1) + b20 + (b21 << 1) + b22) * 0.0625;
+
+          const nr = cr + (cr - blurR) * amount;
+          const ng = cg + (cg - blurG) * amount;
+          const nb = cb + (cb - blurB) * amount;
+
+          rgba[cIdx] = nr <= 0 ? 0 : nr >= 255 ? 255 : Math.round(nr);
+          rgba[cIdx + 1] = ng <= 0 ? 0 : ng >= 255 ? 255 : Math.round(ng);
+          rgba[cIdx + 2] = nb <= 0 ? 0 : nb >= 255 ? 255 : Math.round(nb);
+        }
+      }
+    }
+
     return rgba;
   }
 
@@ -2588,7 +2692,7 @@
       const footRight = h('div', { className: 'meme-foot-right' }, [cancelBtn, applyBtn]);
       const foot = h('div', { className: 'meme-foot' }, [footLeft, footRight]);
 
-      // ---- Adjust panel (brightness, contrast, saturation, warmth, vignette) ----
+      // ---- Adjust panel (brightness, contrast, saturation, warmth, vignette, sharpness + B&W/Sepia/Invert) ----
       const adjustControls = new Map();
       const adjustGrid = h('div', { className: 'meme-adjust-grid' });
       for (const field of ADJUST_FIELDS) {
@@ -2617,12 +2721,29 @@
         'aria-pressed': 'false',
         textContent: t('B&W'),
       });
+      const sepiaQuickBtn = h('button', {
+        className: 'secondary meme-preset-btn meme-color-quick-btn',
+        type: 'button',
+        'aria-pressed': 'false',
+        textContent: t('Sepia'),
+      });
+      const invertQuickBtn = h('button', {
+        className: 'secondary meme-preset-btn meme-color-quick-btn',
+        type: 'button',
+        'aria-pressed': 'false',
+        textContent: t('Invert'),
+      });
       const resetAdjustBtn = h('button', {
         className: 'ghost meme-size-reset meme-color-reset hidden',
         type: 'button',
         textContent: t('Reset adjustments'),
       });
-      const adjustActions = h('div', { className: 'meme-color-actions' }, [bwQuickBtn, resetAdjustBtn]);
+      const adjustActions = h('div', { className: 'meme-color-actions' }, [
+        bwQuickBtn,
+        sepiaQuickBtn,
+        invertQuickBtn,
+        resetAdjustBtn,
+      ]);
       const adjustTools = h('div', { className: 'meme-tools meme-adjust-tools hidden' }, [adjustGrid, adjustActions]);
 
       card.append(closeBtn, head, modeSwitch, stageOuter, textTools, cropTools, adjustTools, sizeTools, hintEl, errEl, foot);
@@ -2811,10 +2932,18 @@
           if (Number(ctrl.input.value) !== val) ctrl.input.value = String(val);
           ctrl.valEl.textContent = val > 0 ? `+${val}` : String(val);
         }
-        const isBw = normAdj.saturation === -100;
+        const isSepia = normAdj.sepia === true;
+        const isBw = normAdj.saturation === -100 && !isSepia;
+        const isInvert = normAdj.invert === true;
         bwQuickBtn.classList.toggle('is-active', isBw);
         bwQuickBtn.setAttribute('aria-pressed', isBw ? 'true' : 'false');
         bwQuickBtn.disabled = busy;
+        sepiaQuickBtn.classList.toggle('is-active', isSepia);
+        sepiaQuickBtn.setAttribute('aria-pressed', isSepia ? 'true' : 'false');
+        sepiaQuickBtn.disabled = busy;
+        invertQuickBtn.classList.toggle('is-active', isInvert);
+        invertQuickBtn.setAttribute('aria-pressed', isInvert ? 'true' : 'false');
+        invertQuickBtn.disabled = busy;
         const hasAdj = hasAdjustEdits(adjust);
         resetAdjustBtn.classList.toggle('hidden', !hasAdj);
         resetAdjustBtn.disabled = busy || !hasAdj;
@@ -3771,14 +3900,42 @@
         ctrl.labelEl.addEventListener('dblclick', resetOne);
       }
 
+      let preBwSaturation = 0;
+
       bwQuickBtn.addEventListener('click', () => {
         if (bwQuickBtn.disabled) return;
         const curSat = (adjust && adjust.saturation != null) ? adjust.saturation : 0;
-        applyAdjustPatch({ saturation: curSat === -100 ? 0 : -100 }, true);
+        const curSepia = !!(adjust && adjust.sepia === true);
+        if (curSat === -100 && !curSepia) {
+          applyAdjustPatch({ saturation: preBwSaturation }, true);
+        } else {
+          if (curSat !== -100) preBwSaturation = curSat;
+          applyAdjustPatch({ saturation: -100, sepia: false }, true);
+        }
+      });
+
+      sepiaQuickBtn.addEventListener('click', () => {
+        if (sepiaQuickBtn.disabled) return;
+        const curSepia = !!(adjust && adjust.sepia === true);
+        if (curSepia) {
+          applyAdjustPatch({ sepia: false }, true);
+        } else {
+          const curSat = (adjust && adjust.saturation != null) ? adjust.saturation : 0;
+          const patch = { sepia: true };
+          if (curSat === -100) patch.saturation = preBwSaturation;
+          applyAdjustPatch(patch, true);
+        }
+      });
+
+      invertQuickBtn.addEventListener('click', () => {
+        if (invertQuickBtn.disabled) return;
+        const curInvert = !!(adjust && adjust.invert === true);
+        applyAdjustPatch({ invert: !curInvert }, true);
       });
 
       resetAdjustBtn.addEventListener('click', () => {
         if (busy) return;
+        preBwSaturation = 0;
         adjust = null;
         syncControls();
         drawNow();

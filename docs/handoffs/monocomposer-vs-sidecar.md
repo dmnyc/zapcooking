@@ -49,7 +49,7 @@ Article, so each of these is a regression until it closes.
 | Strip: drag, ←/→, remove | ✅ | ✅ | |
 | ALT editor, imeta (video type/size) | ✅ | ✅ | |
 | **Links drawer** ("N attachments, added to the end"; copy links) | ✅ | ✅ | `buildMediaDrawer`, plus sticky footer dock strip |
-| **Staged local media + Memeify** (IndexedDB until Post, remote URL Memeify, BlurHash `imeta`) | ✅ sepia Colorizer + 17 Sidecar fonts | ➖ | curated 11 kitchen/display fonts + photo Adjust tab (brightness, contrast, saturation, warmth, vignette, B&W) |
+| **Staged local media + Memeify** (IndexedDB until Post, remote URL Memeify, BlurHash `imeta`) | ✅ sepia Colorizer + 17 Sidecar fonts | ➖ | curated 11 kitchen/display fonts + photo Adjust tab (brightness, contrast, saturation, warmth, vignette, sharpness, plus B&W, Sepia, and Invert) |
 | Quote card in the strip, move above/below the pictures | ✅ | ✅ | B5 |
 | Strip hidden in Preview | ❌ | ➖ | asked for here |
 

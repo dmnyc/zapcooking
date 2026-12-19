@@ -63,7 +63,18 @@ describe('Zap Cooking Memeify curated fonts', () => {
 describe('Zap Cooking Memeify photo adjustments', () => {
   it('normalizes adjust state, dropping defaults and clamping bounds', () => {
     expect(memeify.normalizeAdjust(null)).toBeNull();
-    expect(memeify.normalizeAdjust({ brightness: 0, contrast: 0, saturation: 0, warmth: 0, vignette: 0 })).toBeNull();
+    expect(
+      memeify.normalizeAdjust({
+        brightness: 0,
+        contrast: 0,
+        saturation: 0,
+        warmth: 0,
+        vignette: 0,
+        sharpness: 0,
+        sepia: false,
+        invert: false
+      })
+    ).toBeNull();
     expect(memeify.hasAdjustEdits({ brightness: 0 })).toBe(false);
 
     expect(
@@ -72,23 +83,50 @@ describe('Zap Cooking Memeify photo adjustments', () => {
         contrast: -120,
         saturation: 35.4,
         warmth: -12.6,
-        vignette: -10
+        vignette: -10,
+        sharpness: 140,
+        sepia: true,
+        invert: true
       })
     ).toEqual({
       brightness: 100,
       contrast: -100,
       saturation: 35,
-      warmth: -13
+      warmth: -13,
+      sharpness: 100,
+      sepia: true,
+      invert: true
     });
-    expect(memeify.normalizeAdjust({ vignette: 42 })).toEqual({ vignette: 42 });
+    expect(memeify.normalizeAdjust({ vignette: 42, sharpness: 30 })).toEqual({ vignette: 42, sharpness: 30 });
     expect(memeify.hasAdjustEdits({ contrast: 15 })).toBe(true);
+    expect(memeify.hasAdjustEdits({ sepia: true })).toBe(true);
+    expect(memeify.hasAdjustEdits({ invert: true })).toBe(true);
+    expect(memeify.hasAdjustEdits({ sharpness: 25 })).toBe(true);
   });
 
   it('round-trips adjust through serializeMemeState, deserializeState, hasMemeEdits, and hasUnsavedChanges', () => {
     const state = memeify.serializeMemeState([], {
-      adjust: { brightness: 12, contrast: 20, saturation: 15, warmth: 10, vignette: 25 }
+      adjust: {
+        brightness: 12,
+        contrast: 20,
+        saturation: 15,
+        warmth: 10,
+        vignette: 25,
+        sharpness: 40,
+        sepia: true,
+        invert: true
+      }
     });
-    expect(state.adjust).toEqual({ brightness: 12, contrast: 20, saturation: 15, warmth: 10, vignette: 25 });
+    expect(state.adjust).toEqual({
+      brightness: 12,
+      contrast: 20,
+      saturation: 15,
+      warmth: 10,
+      vignette: 25,
+      sharpness: 40,
+      sepia: true,
+      invert: true
+    });
     expect(memeify.hasMemeEdits(state)).toBe(true);
     expect(memeify.deserializeState(state).adjust).toEqual(state.adjust);
 
@@ -147,5 +185,65 @@ describe('Zap Cooking Memeify photo adjustments', () => {
     const center = vig[(2 * 5 + 2) * 4];
     expect(center).toBe(200);
     expect(corner).toBeLessThan(center);
+  });
+
+  it('applies classic sepia, invert, and 3x3 unsharp-mask sharpness safely', () => {
+    // Classic sepia maps mid-gray to warm brown (R > G > B) and preserves alpha
+    const sep = new Uint8ClampedArray([128, 128, 128, 255, 128, 128, 128, 0]);
+    memeify.applyAdjustFilter(sep, 2, 1, { sepia: true });
+    expect(sep[0]).toBeGreaterThan(sep[1]);
+    expect(sep[1]).toBeGreaterThan(sep[2]);
+    expect(sep[3]).toBe(255);
+    expect(Array.from(sep.slice(4))).toEqual([128, 128, 128, 0]);
+
+    // Invert flips RGB channels around 255 while keeping alpha untouched
+    const inv = new Uint8ClampedArray([20, 100, 240, 255, 20, 100, 240, 0]);
+    memeify.applyAdjustFilter(inv, 2, 1, { invert: true });
+    expect(Array.from(inv.slice(0, 4))).toEqual([235, 155, 15, 255]);
+    expect(Array.from(inv.slice(4))).toEqual([20, 100, 240, 0]);
+
+    // Vignette still darkens corners when combined with invert (never brightens corners)
+    const invVig = new Uint8ClampedArray(5 * 5 * 4);
+    for (let i = 0; i < invVig.length; i += 4) {
+      invVig[i] = 55;
+      invVig[i + 1] = 55;
+      invVig[i + 2] = 55;
+      invVig[i + 3] = 255;
+    }
+    memeify.applyAdjustFilter(invVig, 5, 5, { invert: true, vignette: 100 });
+    expect(invVig[0]).toBeLessThan(invVig[(2 * 5 + 2) * 4]);
+
+    // Sharpness enhances local edge contrast on a 5x5 grid with a bright center pixel
+    const sharp = new Uint8ClampedArray(5 * 5 * 4);
+    for (let i = 0; i < sharp.length; i += 4) {
+      sharp[i] = 100;
+      sharp[i + 1] = 100;
+      sharp[i + 2] = 100;
+      sharp[i + 3] = 255;
+    }
+    const c = (2 * 5 + 2) * 4;
+    sharp[c] = 160;
+    sharp[c + 1] = 160;
+    sharp[c + 2] = 160;
+    memeify.applyAdjustFilter(sharp, 5, 5, { sharpness: 80 });
+    expect(sharp[c]).toBeGreaterThan(160);
+    // Neighbor right next to bright center dips slightly for edge acutance
+    expect(sharp[(2 * 5 + 1) * 4]).toBeLessThan(100);
+
+    // Sharpness does not bleed transparent neighbor RGB (0,0,0,0) into opaque pixels
+    const edge = new Uint8ClampedArray(3 * 3 * 4);
+    for (let i = 0; i < edge.length; i += 4) {
+      edge[i] = 0;
+      edge[i + 1] = 0;
+      edge[i + 2] = 0;
+      edge[i + 3] = 0;
+    }
+    const mid = (1 * 3 + 1) * 4;
+    edge[mid] = 180;
+    edge[mid + 1] = 180;
+    edge[mid + 2] = 180;
+    edge[mid + 3] = 255;
+    memeify.applyAdjustFilter(edge, 3, 3, { sharpness: 100 });
+    expect(Array.from(edge.slice(mid, mid + 4))).toEqual([180, 180, 180, 255]);
   });
 });
