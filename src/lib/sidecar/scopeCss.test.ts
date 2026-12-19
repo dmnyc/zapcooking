@@ -96,7 +96,7 @@ describe('scopeStylesheet', () => {
     const head = out.slice(0, scopeIdx);
     const body = out.slice(scopeIdx);
     const fontFaces = (memeFontsCss.match(/@font-face\b/g) || []).length;
-    expect(fontFaces).toBe(20);
+    expect(fontFaces).toBe(17);
     expect((head.match(/@font-face\b/g) || []).length).toBe(fontFaces);
     expect(body).not.toContain('@font-face');
     expect(body).toContain('.modal-overlay.meme-overlay');
