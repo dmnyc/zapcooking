@@ -593,9 +593,9 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     /* Saved drafts: Sidecar's list — a row is the draft (opens it), with a
        trash icon beside it; the time and the relay state on one line. */
     .mono-drafts-pane { display: flex; flex-direction: column; gap: 8px; }
-    /* While the list is open it is the sheet: everything below the tabs that
-       belongs to writing steps aside, untouched. */
-    .compose-sheet.mono-drafts-open > :not(.compose-head):not(.mono-kinds):not(.compose-drafts-pane) { display: none !important; }
+    /* While the list is open it is the sheet: everything below the header that
+       belongs to writing (including the post type selector) steps aside, untouched. */
+    .compose-sheet.mono-drafts-open > :not(.compose-head):not(.compose-drafts-pane) { display: none !important; }
     .mono-drafts-back { width: 100%; justify-content: center; margin-top: 4px; color: var(--text); }
     .mono-drafts-head { display: flex; align-items: center; gap: 8px; }
     .mono-drafts-title { flex: 1; font-weight: 600; font-size: 14px; }
@@ -1409,6 +1409,13 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
           'device',
           `local:${l.tab}`,
           () => {
+            if (l.tab === 'recipes') {
+              const saved = readLocal<typeof recipeForm>(RECIPE_DRAFT_KEY);
+              if (saved) Object.assign(recipeForm, saved);
+            } else if (l.tab === 'reads') {
+              const saved = readLocal<typeof articleForm>(ARTICLE_DRAFT_KEY);
+              if (saved) Object.assign(articleForm, saved);
+            }
             setPane(l.tab);
             closeDraftsPane();
           },
