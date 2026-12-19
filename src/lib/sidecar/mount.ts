@@ -25,10 +25,20 @@
 import styles from '$lib/vendor/sidecar/sidecar-styles.css?raw';
 import theme from '$lib/vendor/sidecar/zapcooking-theme.css?raw';
 import memeFonts from '$lib/vendor/sidecar/meme-fonts.css?raw';
-import { getCurrentRelays } from '$lib/nostr';
+import { NDKEvent } from '@nostr-dev-kit/ndk';
+import { getCurrentRelays, ndk } from '$lib/nostr';
 import { getOutboxRelays, getOutboxRelaysMany } from '$lib/relayListCache';
 import { get } from 'svelte/store';
 import { timerSettings, loadTimerSettings, saveTimerSettings } from '$lib/timerSettings';
+import {
+  formatScheduleTime,
+  fromLocalInputValue,
+  pickerBounds,
+  pickedTimeProblem,
+  submitTimeProblem,
+  toLocalInputValue
+} from '$lib/composerSchedule';
+import { scheduleErrorCopy, scheduleEvent, signForSchedule } from '$lib/scheduleClient';
 // Host services first (they set window.SidecarI18n and window.NostrTools),
 // then the core — the same order compose.html loads them in. The core is a
 // dynamic, client-only import: it reads window at its top level, and the
@@ -68,7 +78,6 @@ import NewspaperIcon from 'phosphor-svelte/lib/Newspaper';
 import ImageIcon from 'phosphor-svelte/lib/Image';
 import GifIcon from 'phosphor-svelte/lib/Gif';
 import SmileyIcon from 'phosphor-svelte/lib/Smiley';
-import HammerIcon from 'phosphor-svelte/lib/Hammer';
 import GlobeIcon from 'phosphor-svelte/lib/Globe';
 import ClockIcon from 'phosphor-svelte/lib/Clock';
 import CalendarBlankIcon from 'phosphor-svelte/lib/CalendarBlank';
@@ -84,6 +93,11 @@ import XCircleIcon from 'phosphor-svelte/lib/XCircle';
 import CheckIcon from 'phosphor-svelte/lib/Check';
 import XIcon from 'phosphor-svelte/lib/X';
 import CaretDownIcon from 'phosphor-svelte/lib/CaretDown';
+import CaretRightIcon from 'phosphor-svelte/lib/CaretRight';
+import DotsThreeIcon from 'phosphor-svelte/lib/DotsThree';
+import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlash';
+import ShieldIcon from 'phosphor-svelte/lib/Shield';
+import ClipboardIcon from 'phosphor-svelte/lib/Clipboard';
 import PlusIcon from 'phosphor-svelte/lib/Plus';
 import TextBIcon from 'phosphor-svelte/lib/TextB';
 import TextItalicIcon from 'phosphor-svelte/lib/TextItalic';
@@ -338,7 +352,177 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     .mono-ico { display: inline-flex; align-items: center; justify-content: center; line-height: 0; }
     .mono-icon-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--muted); }
     .mono-icon-btn:not(:disabled):hover, .mono-icon-btn.on { color: var(--orange); }
-    .mono-seg { flex: 1 1 0; padding: 9px 6px; }
+    .compose-actions { display: flex; align-items: center; gap: 6px; }
+    .mono-seg { flex: 0 0 42px; width: 42px; height: 38px; padding: 0; border-radius: 10px; }
+    .mono-more-btn { margin-inline-start: auto; position: relative; }
+    .mono-more-dot {
+      position: absolute; top: 6px; right: 6px; width: 6px; height: 6px;
+      border-radius: 9999px; background: var(--orange); pointer-events: none;
+    }
+    .mono-more-dot[hidden] { display: none; }
+    .mono-opt-chips {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      margin: 2px 0 6px;
+    }
+    .mono-opt-chips:empty, .mono-opt-chips[hidden] { display: none; }
+    .mono-opt-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 6px 3px 9px; border-radius: 9999px;
+      border: 1px solid color-mix(in srgb, var(--orange) 42%, var(--border));
+      background: color-mix(in srgb, var(--orange) 11%, transparent);
+      color: var(--text); font-size: 11.5px; font-weight: 600; line-height: 1.2;
+    }
+    .mono-opt-chip-open {
+      appearance: none; border: none; background: transparent; color: inherit;
+      font: inherit; padding: 0; display: inline-flex; align-items: center; gap: 5px;
+      cursor: pointer;
+    }
+    .mono-opt-chip-open .mono-ico { color: var(--orange); }
+    .mono-opt-chip-x {
+      appearance: none; border: none; background: transparent; color: var(--muted);
+      width: 18px; height: 18px; padding: 0; border-radius: 9999px;
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: background-color 0.15s, color 0.15s;
+    }
+    .mono-opt-chip-x:hover { background: var(--hover-soft, rgba(255,255,255,0.1)); color: var(--text); }
+    /* More options menu: anchored popover on desktop, iOS-style bottom sheet on mobile. */
+    .mono-more-layer[hidden] { display: none; }
+    .mono-more-layer {
+      position: absolute; inset: 0; pointer-events: none; z-index: 40;
+    }
+    .mono-more-sheet {
+      pointer-events: auto;
+      position: absolute; right: var(--mono-sheet-pad-x, 24px); bottom: 120px;
+      width: min(352px, calc(100% - 24px));
+      background: var(--bg-2, #191a1c);
+      border: 1px solid var(--border-strong, var(--border, #333));
+      border-radius: 16px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      color: var(--text); box-sizing: border-box; overflow: hidden;
+    }
+    .mono-more-grabber { display: none; }
+    .mono-more-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 13px 16px 11px;
+    }
+    .mono-more-head-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+    .mono-more-title { font-size: 15px; font-weight: 700; color: var(--text); margin: 0; }
+    .mono-more-icon-btn {
+      appearance: none; width: 28px; height: 28px; padding: 0; border: none; border-radius: 9999px;
+      background: transparent; color: var(--muted, #999);
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: background-color 0.15s, color 0.15s;
+    }
+    .mono-more-icon-btn:hover { background: var(--hover-soft, rgba(255,255,255,0.08)); color: var(--text); }
+    .mono-more-list { display: flex; flex-direction: column; }
+    .mono-more-row {
+      display: flex; flex-direction: column;
+      border-top: 1px solid var(--border);
+    }
+    .mono-more-row-main {
+      appearance: none; width: 100%; border: none; background: transparent;
+      display: flex; align-items: center; gap: 13px;
+      padding: 13px 16px; color: var(--text); font: inherit; text-align: left;
+      cursor: pointer; transition: background-color 0.14s;
+    }
+    .mono-more-row-main:hover:not(:disabled) { background: var(--hover-soft, rgba(255,255,255,0.04)); }
+    .mono-more-row-main:disabled { opacity: 0.48; cursor: not-allowed; }
+    .mono-more-row-ico {
+      flex: 0 0 22px; display: inline-flex; align-items: center; justify-content: center;
+      color: var(--muted, #999);
+    }
+    .mono-more-row.is-on .mono-more-row-ico { color: var(--orange); }
+    .mono-more-row-copy { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .mono-more-row-label { font-size: 14.5px; font-weight: 500; color: var(--text); line-height: 1.25; }
+    .mono-more-row-sub { font-size: 12px; color: var(--muted, #999); line-height: 1.3; }
+    .mono-more-row-sub.is-accent { color: var(--orange); font-weight: 600; }
+    .mono-more-row-end {
+      flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+      color: var(--muted, #999);
+    }
+    /* iOS-style pill toggle switch */
+    .mono-switch {
+      position: relative; width: 46px; height: 26px; border-radius: 9999px;
+      background: color-mix(in srgb, var(--muted, #888) 38%, transparent);
+      transition: background-color 0.18s ease; flex-shrink: 0;
+    }
+    .mono-switch::after {
+      content: ''; position: absolute; top: 2px; left: 2px;
+      width: 22px; height: 22px; border-radius: 9999px;
+      background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+      transition: transform 0.18s ease;
+    }
+    .mono-switch.is-on { background: var(--orange, #ec4700); }
+    .mono-switch.is-on::after { transform: translateX(20px); }
+    .mono-more-subrow {
+      display: flex; align-items: center; gap: 6px;
+      padding: 0 16px 12px 51px;
+    }
+    .mono-more-pill {
+      flex: 1; appearance: none; border: 1px solid var(--border);
+      background: var(--velvet-2, rgba(255,255,255,0.04));
+      color: var(--muted, #999); border-radius: 8px;
+      padding: 5px 8px; font: inherit; font-size: 12px; font-weight: 600;
+      cursor: pointer; transition: border-color 0.14s, color 0.14s, background-color 0.14s;
+    }
+    .mono-more-pill:hover { color: var(--text); border-color: var(--border-strong, var(--border)); }
+    .mono-more-pill.on {
+      border-color: var(--orange); color: var(--orange);
+      background: color-mix(in srgb, var(--orange) 12%, transparent);
+    }
+    /* Schedule sub-view inside the More options sheet */
+    .mono-sched-body {
+      border-top: 1px solid var(--border);
+      padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .mono-sched-label { font-size: 12px; font-weight: 600; color: var(--muted, #999); }
+    .mono-sched-input {
+      width: 100%; box-sizing: border-box; height: 40px; padding: 0 12px;
+      border-radius: 10px; border: 1px solid var(--border);
+      background: var(--bg, var(--velvet-1)); color: var(--text);
+      font: inherit; font-size: 14px;
+    }
+    .mono-sched-input:focus { outline: none; border-color: var(--orange); }
+    .mono-sched-presets { display: flex; gap: 6px; }
+    .mono-sched-hint { margin: 0; font-size: 12px; color: var(--muted, #999); line-height: 1.35; }
+    .mono-sched-hint.is-err { color: var(--red, #ef4444); }
+    .mono-sched-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+    .mono-sched-clear {
+      appearance: none; border: 1px solid var(--border); background: transparent;
+      color: var(--muted, #999); border-radius: 9999px; padding: 7px 14px;
+      font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .mono-sched-clear:hover { color: var(--text); border-color: var(--border-strong, var(--border)); }
+    .mono-sched-done {
+      appearance: none; border: none; background: var(--orange, #ec4700); color: #fff;
+      border-radius: 9999px; padding: 7px 18px;
+      font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .mono-sched-done:hover { opacity: 0.92; }
+    @media (max-width: 640px) {
+      .mono-more-layer {
+        position: fixed; inset: 0; z-index: 80; pointer-events: auto;
+        background: rgba(0, 0, 0, 0.56);
+        display: flex; align-items: flex-end; justify-content: center;
+      }
+      .mono-more-sheet {
+        position: relative; right: auto !important; left: auto !important; bottom: auto !important;
+        width: 100%; max-width: 540px;
+        border-radius: 22px 22px 0 0; border-bottom: none;
+        padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+        box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.5);
+        animation: mono-sheet-up 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
+      }
+      .mono-more-grabber {
+        display: block; width: 38px; height: 4px; border-radius: 9999px;
+        background: color-mix(in srgb, var(--muted, #888) 45%, transparent);
+        margin: 9px auto 2px;
+      }
+      @keyframes mono-sheet-up {
+        from { transform: translateY(28px); opacity: 0.7; }
+        to { transform: none; opacity: 1; }
+      }
+    }
     .gif-picker, .emoji-picker { scroll-margin-bottom: calc(96px + var(--mono-pad-b, 2rem)); }
     /* The poll's "some clients cannot show polls" line: a footnote, not a
        warning box. */
@@ -479,14 +663,6 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     /* Write / Preview: underline tabs, Sidecar's own .compose-tabs. */
     .mono-subrow { display: flex; align-items: flex-end; gap: 10px; border-bottom: 1px solid var(--border); }
     .mono-subrow .compose-tabs { border-bottom: none; margin: 0 0 -1px; }
-    .mono-timer-pop { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
-      border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); font-size: 13px; }
-    .mono-timer-pop[hidden] { display: none; }
-    .mono-timer-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
-    .mono-timer-row input { accent-color: var(--orange); width: 16px; height: 16px; }
-    .mono-timer-secs { display: flex; gap: 6px; }
-    .mono-timer-secs .tool-btn { flex: 1; }
-    .mono-timer-secs .tool-btn.on { border-color: var(--orange); color: var(--orange); }
     .mono-relay-pop {
       position: absolute; z-index: 30;
       min-width: 220px; max-width: min(320px, calc(100% - 24px));
@@ -1027,8 +1203,12 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         <div data-mono="slot"></div>
         <div class="compose-thumbs" data-mono="thumbs"></div>
 
+        <div class="mono-opt-chips" data-mono="opt-chips" hidden></div>
         <div class="compose-actions" data-mono="actions"></div>
         <div class="mono-relay-pop" data-mono="relay-popover" role="dialog" aria-label="Post to relays" hidden></div>
+        <div class="mono-more-layer" data-mono="more-layer" hidden>
+          <div class="mono-more-sheet" data-mono="more-sheet" role="dialog" aria-label="More options"></div>
+        </div>
         <div class="mono-need" data-mono="need" hidden></div>
 
         <footer class="mono-foot" data-mono="foot">
@@ -1083,15 +1263,20 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   let devReplyHintEl: HTMLParagraphElement | null = null;
   let devReplyLoading = false;
   let devReplyExpanded = false;
+  let isSensitive = false;
+  let scheduledAt: number | null = null;
+  let moreView: 'main' | 'schedule' = 'main';
 
   const postLabelText = () =>
     repeatAsked !== null
       ? 'Post it again?'
       : currentTab === 'recipes' || currentTab === 'reads'
         ? 'Review'
-        : currentTab === 'notes' && replyTo
-          ? 'Reply'
-          : 'Post';
+        : scheduledAt !== null
+          ? 'Schedule'
+          : currentTab === 'notes' && replyTo
+            ? 'Reply'
+            : 'Post';
   function clearRepeatAsked() {
     if (repeatAsked === null && !repeatHoldUntil) return;
     repeatAsked = null;
@@ -1122,7 +1307,10 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     }
   }
   const thumbsEl = el('thumbs');
+  const optChipsEl = el('opt-chips');
   const relayPopover = el('relay-popover');
+  const moreLayer = el('more-layer');
+  const moreSheet = el('more-sheet');
   const actionsEl = el('actions');
   const needEl = el('need');
   const countEl = el('count');
@@ -2280,7 +2468,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   }
 
   function renderRelayPopover() {
-    timerPopover.hidden = true;
+    closeMoreOptions();
     relayPopover.replaceChildren();
     relayPopover.hidden = false;
 
@@ -2698,8 +2886,11 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     clearRepeatAsked();
     errEl.textContent = '';
     const settings = get(timerSettings);
-    if (settings.postCountdownEnabled && settings.postCountdownSecs > 0) startCountdown(settings.postCountdownSecs);
-    else void publishNow(fp);
+    if (scheduledAt === null && settings.postCountdownEnabled && settings.postCountdownSecs > 0) {
+      startCountdown(settings.postCountdownSecs);
+    } else {
+      void publishNow(fp);
+    }
   }
 
   function startCountdown(secs: number) {
@@ -2753,9 +2944,21 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         return;
       }
     }
+    const scheduleTime = scheduledAt;
+    if (scheduleTime !== null) {
+      const problemNow = submitTimeProblem(scheduleTime, Math.floor(Date.now() / 1000));
+      if (problemNow) {
+        errEl.textContent =
+          problemNow === 'too_soon'
+            ? 'Pick a time at least 5 minutes from now.'
+            : 'Pick a time within the next 90 days.';
+        openMoreOptions('schedule');
+        return;
+      }
+    }
     // One mine at a time: the miner keeps a single worker, and a second
     // post would wait unseen behind the first.
-    if (powBits !== null && get(miningOp)) {
+    if (scheduleTime === null && powBits !== null && get(miningOp)) {
       errEl.textContent = 'Still mining your last post. One at a time.';
       return;
     }
@@ -2773,7 +2976,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     if (!asPoll && replyTo) {
       const hints: Record<string, string> = {};
       try {
-        const hintAuthors = SidecarCore.replyHintAuthors(replyTo);
+        const hintAuthors = SidecarCore.replyHintAuthors(replyTo as unknown as Record<string, unknown>);
         if (hintAuthors.length) {
           const outboxMap = await Promise.race([
             getOutboxRelaysMany(hintAuthors),
@@ -2786,7 +2989,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       } catch {
         // Relay hints are optional; publish proceeds with empty hint slots if lookup fails.
       }
-      reply = SidecarCore.replyTags(replyTo, me(), hints);
+      reply = SidecarCore.replyTags(replyTo as unknown as Record<string, unknown>, me(), hints);
     }
     // What the text tags: a p per person mentioned or quoted, a q per quoted
     // note (including a quote that sits in the attachments), a t per hashtag.
@@ -2805,6 +3008,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         // The app's own tag, with its NIP-89 handler (as everything else it
         // publishes): clients show "via Zap Cooking" with its name and logo.
         ['client', CLIENT_TAG_IDENTIFIER, ZAP_COOKING_HANDLER_ADDRESS],
+        ...(isSensitive ? [['content-warning', '']] : []),
         ...(reply ? reply.tags : []),
         ...body.p,
         ...body.q,
@@ -2816,6 +3020,82 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
             SidecarCore.imetaTagsForMedia(media))
       ]
     };
+    if (scheduleTime !== null) {
+      const when = formatScheduleTime(scheduleTime, nowSecs);
+      if (!opts.live) {
+        console.info('[monocomposer dry-run schedule]', { ...template, created_at: scheduleTime });
+        showToast('success', `Dry run: would schedule for ${when}`);
+        errEl.textContent = `Dry run: would schedule for ${when}.`;
+        posting = false;
+        postLabel.textContent = postLabelText();
+        refreshPostState();
+        return;
+      }
+      try {
+        const $ndk = get(ndk);
+        const ev = new NDKEvent($ndk);
+        ev.kind = template.kind;
+        ev.content = template.content;
+        ev.tags = template.tags as string[][];
+        const signedRes = await signForSchedule(ev, scheduleTime);
+        if (!signedRes.ok) {
+          errEl.textContent = scheduleErrorCopy(signedRes);
+          if (signedRes.code === 'bad_publish_time') openMoreOptions('schedule');
+          return;
+        }
+        postLabel.textContent = 'Scheduling…';
+        const schedRes = await scheduleEvent(signedRes.event, {
+          relayMode: 'all',
+          relays: [...chosenRelays]
+        });
+        if (!schedRes.ok) {
+          errEl.textContent = scheduleErrorCopy(schedRes);
+          if (schedRes.code === 'bad_publish_time') openMoreOptions('schedule');
+          return;
+        }
+        if (draftTimer) {
+          clearTimeout(draftTimer);
+          draftTimer = null;
+        }
+        if (activeId) {
+          const r = removeDraft(loadDrafts(), loadBlanks(), activeId);
+          storeDrafts(r.all, r.blanks);
+          activeId = null;
+          if (me()) void syncDrafts();
+        }
+        editorApi.setText('');
+        media.length = 0;
+        replyTo = null;
+        isSensitive = false;
+        scheduledAt = null;
+        paintReplySlot();
+        paintOptionChips();
+        renderThumbs();
+        paintDraftsCount();
+        savedEl.textContent = '';
+        tabDirty = false;
+        clearRepeatAsked();
+        if (pollDraft) {
+          pollDraft = null;
+          if (currentTab === 'polls') setPane('polls');
+        }
+        if (opts.onClose) {
+          showToast('success', `Scheduled for ${when}`);
+          closedByPost = true;
+          opts.onClose();
+          return;
+        }
+        showToast('success', `Scheduled for ${when}`);
+        errEl.textContent = `Scheduled for ${when}.`;
+      } catch (e) {
+        errEl.textContent = String((e as Error).message || e);
+      } finally {
+        posting = false;
+        postLabel.textContent = postLabelText();
+        refreshPostState();
+      }
+      return;
+    }
     if (powBits !== null) {
       handOffToMiner(template, powBits, asPoll, fingerprint);
       return;
@@ -2962,7 +3242,10 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       editorApi.setText('');
       media.length = 0;
       replyTo = null;
+      isSensitive = false;
+      scheduledAt = null;
       paintReplySlot();
+      paintOptionChips();
       renderThumbs();
       paintDraftsCount();
       savedEl.textContent = '';
@@ -3083,9 +3366,14 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       if (!wrap.classList.contains('hidden')) wrap.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     });
   const segs = {
-    camera: segment(ImageIcon, 'Add a picture or video', () => fileInput.click()),
+    camera: segment(ImageIcon, 'Add a picture or video', () => {
+      closeRelayPopover();
+      closeMoreOptions();
+      fileInput.click();
+    }),
     gif: segment(GifIcon, 'GIF search', () => {
       closeRelayPopover();
+      closeMoreOptions();
       // Below the button row, full width, as Sidecar seats it (inside the
       // row it was only as wide as its contents).
       if (gifPicker.wrap.previousElementSibling !== actionsEl) actionsEl.after(gifPicker.wrap);
@@ -3094,102 +3382,552 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     }),
     emoji: segment(SmileyIcon, 'Emoji', () => {
       closeRelayPopover();
+      closeMoreOptions();
       // Below the button row, full width, as Sidecar seats it (inside the
       // row it was only as wide as its contents).
       if (emojiPicker.wrap.previousElementSibling !== actionsEl) actionsEl.after(emojiPicker.wrap);
       emojiPicker.addBtn.click();
       revealPicker(emojiPicker.wrap);
     }),
-    pow: segment(HammerIcon, 'Proof of work', () => cyclePow()),
     relays: segment(GlobeIcon, 'Where this posts', toggleRelays),
-    timer: segment(ClockIcon, 'Send countdown', () => toggleTimerPopover()),
-    schedule: segment(CalendarBlankIcon, 'Schedule lands with the scheduler port', () => {}, true)
+    more: segment(DotsThreeIcon, 'More options', () => {
+      if (moreLayer.hidden) openMoreOptions('main');
+      else closeMoreOptions();
+    })
   };
+  segs.more.classList.add('mono-more-btn');
+  segs.more.setAttribute('data-mono', 'more-btn');
+  segs.more.setAttribute('aria-haspopup', 'dialog');
+  segs.more.setAttribute('aria-expanded', 'false');
+  const moreDotEl = document.createElement('span');
+  moreDotEl.className = 'mono-more-dot';
+  moreDotEl.hidden = true;
+  moreDotEl.setAttribute('aria-hidden', 'true');
+  segs.more.append(moreDotEl);
+
   const SEGS_BY_TAB: Record<MonoTab, (keyof typeof segs)[]> = {
-    notes: ['camera', 'gif', 'emoji', 'pow', 'relays', 'timer', 'schedule'],
-    polls: ['emoji', 'pow', 'relays', 'timer', 'schedule'],
+    notes: ['camera', 'gif', 'emoji', 'relays', 'more'],
+    polls: ['emoji', 'relays', 'more'],
     recipes: [],
     reads: []
   };
   actionsEl.append(fileInput, ...Object.values(segs));
 
-  // Proof of work for THIS note: seeded from Settings and never written
-  // back. The hammer cycles Off, 16, 18, 20, 22 and round, as the old
-  // composer's did; on, it shows the bits. Re-seeded only when the setting
-  // itself changes, so a per-note choice survives until then.
+  // Proof of work for THIS note: seeded from Settings and never written back.
   let powBits: number | null = null;
   let powSettingSeen: number | null | undefined = undefined;
-  const powBitsEl = document.createElement('span');
-  powBitsEl.className = 'mono-pow-bits';
-  segs.pow.append(powBitsEl);
-  function paintPow() {
-    segs.pow.classList.toggle('on', powBits !== null);
-    powBitsEl.textContent = powBits !== null ? String(powBits) : '';
-    const title =
-      powBits !== null
-        ? `Proof of work: ${powBits} bits. ${powLevelFor(powBits).cost} Tap for the next level.`
-        : 'Proof of work: off. Tap to mine some into this note.';
-    segs.pow.title = title;
-    segs.pow.setAttribute('aria-label', title);
-  }
-  function cyclePow() {
-    const order: (number | null)[] = [null, ...POW_LEVELS.map((l) => l.bits)];
-    powBits = order[(order.indexOf(powBits) + 1) % order.length];
-    paintPow();
-  }
-  const unsubPow = timerSettings.subscribe((t) => {
-    const fromSettings = isPowBits(t.powBits) ? t.powBits : null;
-    if (fromSettings === powSettingSeen) return;
-    powSettingSeen = fromSettings;
-    powBits = fromSettings;
-    paintPow();
-  });
-
-  // The send countdown's settings, as the old composer's clock button had
-  // them: on/off and 5/10/15/30 seconds, saved to the same timerSettings.
   void loadTimerSettings();
-  const timerPopover = document.createElement('div');
-  timerPopover.className = 'mono-timer-pop';
-  timerPopover.hidden = true;
-  actionsEl.after(timerPopover);
-  function paintTimerPopover() {
-    const settings = get(timerSettings);
-    timerPopover.replaceChildren();
-    const row = document.createElement('label');
-    row.className = 'mono-timer-row';
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.checked = settings.postCountdownEnabled;
-    box.addEventListener('change', () => {
-      void saveTimerSettings({ ...get(timerSettings), postCountdownEnabled: box.checked });
-      paintTimerPopover();
+
+  function paintOptionChips() {
+    const activePow = scheduledAt === null && powBits !== null;
+    const anyActive = isSensitive || activePow || scheduledAt !== null;
+    moreDotEl.hidden = !anyActive;
+    segs.more.classList.toggle('on', !moreLayer.hidden || anyActive);
+
+    optChipsEl.replaceChildren();
+    if (currentTab !== 'notes' && currentTab !== 'polls') {
+      optChipsEl.hidden = true;
+      return;
+    }
+
+    const addChip = (
+      Icon: ComponentType,
+      label: string,
+      onOpen: () => void,
+      onClear: () => void,
+      clearLabel: string
+    ) => {
+      const chip = document.createElement('span');
+      chip.className = 'mono-opt-chip';
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'mono-opt-chip-open';
+      openBtn.append(ph(Icon, 13, 'bold'), document.createTextNode(label));
+      openBtn.addEventListener('click', onOpen);
+      const xBtn = document.createElement('button');
+      xBtn.type = 'button';
+      xBtn.className = 'mono-opt-chip-x';
+      xBtn.setAttribute('aria-label', clearLabel);
+      xBtn.title = clearLabel;
+      xBtn.append(ph(XIcon, 11, 'bold'));
+      xBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onClear();
+      });
+      chip.append(openBtn, xBtn);
+      optChipsEl.appendChild(chip);
+    };
+
+    if (isSensitive) {
+      addChip(
+        EyeSlashIcon,
+        'Sensitive (NSFW)',
+        () => openMoreOptions('main'),
+        () => {
+          isSensitive = false;
+          paintOptionChips();
+          if (!moreLayer.hidden) renderMoreOptions();
+        },
+        'Remove sensitive warning'
+      );
+    }
+    if (activePow && powBits !== null) {
+      addChip(
+        ShieldIcon,
+        `PoW ${powBits}b`,
+        () => openMoreOptions('main'),
+        () => {
+          powBits = null;
+          paintOptionChips();
+          if (!moreLayer.hidden) renderMoreOptions();
+        },
+        'Turn off proof of work'
+      );
+    }
+    if (scheduledAt !== null) {
+      const when = formatScheduleTime(scheduledAt, Math.floor(Date.now() / 1000));
+      addChip(
+        CalendarBlankIcon,
+        when,
+        () => openMoreOptions('schedule'),
+        () => {
+          scheduledAt = null;
+          postLabel.textContent = postLabelText();
+          paintOptionChips();
+          if (!moreLayer.hidden) renderMoreOptions();
+        },
+        'Clear schedule'
+      );
+    }
+
+    optChipsEl.hidden = optChipsEl.childElementCount === 0;
+  }
+
+  async function pasteImageFromClipboard() {
+    closeMoreOptions();
+    if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+      showToast('error', 'Clipboard image paste is not supported in this browser.');
+      return;
+    }
+    try {
+      const items = await navigator.clipboard.read();
+      const files: File[] = [];
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'));
+        if (!imgType) continue;
+        const blob = await item.getType(imgType);
+        const ext = imgType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'png';
+        files.push(new File([blob], `clipboard-${Date.now()}.${ext}`, { type: imgType }));
+      }
+      if (!files.length) {
+        showToast('error', 'No image found on clipboard.');
+        return;
+      }
+      await uploadFiles(files, { pasted: true });
+    } catch {
+      showToast('error', 'Could not read an image from clipboard.');
+    }
+  }
+
+  function positionMorePopover() {
+    if (moreLayer.hidden) return;
+    if (window.matchMedia('(max-width: 640px)').matches) {
+      moreSheet.style.removeProperty('bottom');
+      moreSheet.style.removeProperty('right');
+      return;
+    }
+    const sheetRect = sheetEl.getBoundingClientRect();
+    const btnRect = segs.more.getBoundingClientRect();
+    const bottom = Math.max(12, sheetRect.bottom - btnRect.top + 10);
+    const right = Math.max(12, sheetRect.right - btnRect.right);
+    moreSheet.style.bottom = `${Math.round(bottom)}px`;
+    moreSheet.style.right = `${Math.round(right)}px`;
+  }
+
+  function closeMoreOptions(restoreFocus = false) {
+    if (moreLayer.hidden) return;
+    moreLayer.hidden = true;
+    moreView = 'main';
+    segs.more.setAttribute('aria-expanded', 'false');
+    paintOptionChips();
+    if (restoreFocus) segs.more.focus();
+  }
+
+  function openMoreOptions(view: 'main' | 'schedule' = 'main') {
+    closeRelayPopover();
+    moreView = view;
+    moreLayer.hidden = false;
+    segs.more.setAttribute('aria-expanded', 'true');
+    renderMoreOptions();
+    paintOptionChips();
+    positionMorePopover();
+    requestAnimationFrame(positionMorePopover);
+  }
+
+  function renderMoreOptions() {
+    moreSheet.replaceChildren();
+
+    const grabber = document.createElement('div');
+    grabber.className = 'mono-more-grabber';
+    grabber.setAttribute('aria-hidden', 'true');
+    moreSheet.appendChild(grabber);
+
+    const head = document.createElement('div');
+    head.className = 'mono-more-head';
+    const headLeft = document.createElement('div');
+    headLeft.className = 'mono-more-head-left';
+
+    if (moreView === 'schedule') {
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'mono-more-icon-btn';
+      backBtn.setAttribute('aria-label', 'Back to More options');
+      backBtn.append(ph(ArrowLeftIcon, 16, 'bold'));
+      backBtn.addEventListener('click', () => {
+        moreView = 'main';
+        renderMoreOptions();
+        positionMorePopover();
+      });
+      headLeft.appendChild(backBtn);
+    }
+
+    const title = document.createElement('h3');
+    title.className = 'mono-more-title';
+    title.textContent = moreView === 'schedule' ? 'Schedule post' : 'More options';
+    headLeft.appendChild(title);
+
+    const closeBtnEl = document.createElement('button');
+    closeBtnEl.type = 'button';
+    closeBtnEl.className = 'mono-more-icon-btn';
+    closeBtnEl.setAttribute('aria-label', 'Close menu');
+    closeBtnEl.append(ph(XIcon, 15, 'bold'));
+    closeBtnEl.addEventListener('click', () => closeMoreOptions(true));
+
+    head.append(headLeft, closeBtnEl);
+    moreSheet.appendChild(head);
+
+    if (moreView === 'schedule') {
+      const nowSecs = Math.floor(Date.now() / 1000);
+      const bounds = pickerBounds(nowSecs);
+      const initialAt = scheduledAt ?? Math.ceil((nowSecs + 3600) / 300) * 300;
+
+      const body = document.createElement('div');
+      body.className = 'mono-sched-body';
+
+      const lbl = document.createElement('label');
+      lbl.className = 'mono-sched-label';
+      lbl.htmlFor = 'mono-sched-input';
+      lbl.textContent = 'Post at';
+
+      const input = document.createElement('input');
+      input.id = 'mono-sched-input';
+      input.className = 'mono-sched-input';
+      input.type = 'datetime-local';
+      input.min = toLocalInputValue(bounds.min);
+      input.max = toLocalInputValue(bounds.max);
+      input.value = toLocalInputValue(Math.min(Math.max(initialAt, bounds.min), bounds.max));
+
+      const presets = document.createElement('div');
+      presets.className = 'mono-sched-presets';
+      const in1h = Math.ceil((nowSecs + 3600) / 60) * 60;
+      const tmrw = new Date((nowSecs + 86400) * 1000);
+      tmrw.setHours(9, 0, 0, 0);
+      const tmrw9 = Math.floor(tmrw.getTime() / 1000);
+      for (const [text, ts] of [
+        ['In 1 hour', in1h],
+        ['Tomorrow 9 AM', tmrw9]
+      ] as [string, number][]) {
+        const pb = document.createElement('button');
+        pb.type = 'button';
+        pb.className = 'mono-more-pill';
+        pb.textContent = text;
+        pb.addEventListener('click', () => {
+          input.value = toLocalInputValue(ts);
+          validate(true);
+        });
+        presets.appendChild(pb);
+      }
+
+      const hint = document.createElement('p');
+      hint.className = 'mono-sched-hint';
+      hint.textContent = 'Your local time. 5 minutes to 90 days ahead.';
+
+      const validate = (quiet = false): number | null => {
+        const picked = fromLocalInputValue(input.value);
+        if (picked === null) {
+          if (!quiet) {
+            hint.textContent = 'Choose a valid date and time.';
+            hint.classList.add('is-err');
+          }
+          return null;
+        }
+        const prob = pickedTimeProblem(picked, Math.floor(Date.now() / 1000));
+        if (prob === 'too_soon') {
+          hint.textContent = 'Pick a time at least 5 minutes from now.';
+          hint.classList.add('is-err');
+          return null;
+        }
+        if (prob === 'too_far') {
+          hint.textContent = 'Pick a time within the next 90 days.';
+          hint.classList.add('is-err');
+          return null;
+        }
+        hint.textContent = `Will post ${formatScheduleTime(picked, Math.floor(Date.now() / 1000))}.`;
+        hint.classList.remove('is-err');
+        return picked;
+      };
+
+      input.addEventListener('input', () => validate(true));
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const picked = validate();
+          if (picked !== null) {
+            scheduledAt = picked;
+            postLabel.textContent = postLabelText();
+            closeMoreOptions(true);
+          }
+        }
+      });
+
+      const footer = document.createElement('div');
+      footer.className = 'mono-sched-actions';
+      if (scheduledAt !== null) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'mono-sched-clear';
+        clearBtn.textContent = 'Clear';
+        clearBtn.addEventListener('click', () => {
+          scheduledAt = null;
+          postLabel.textContent = postLabelText();
+          closeMoreOptions(true);
+        });
+        footer.appendChild(clearBtn);
+      }
+      const doneBtn = document.createElement('button');
+      doneBtn.type = 'button';
+      doneBtn.className = 'mono-sched-done';
+      doneBtn.textContent = 'Done';
+      doneBtn.addEventListener('click', () => {
+        const picked = validate();
+        if (picked === null) return;
+        scheduledAt = picked;
+        postLabel.textContent = postLabelText();
+        closeMoreOptions(true);
+      });
+      footer.appendChild(doneBtn);
+
+      body.append(lbl, input, presets, hint, footer);
+      moreSheet.appendChild(body);
+      return;
+    }
+
+    const list = document.createElement('div');
+    list.className = 'mono-more-list';
+
+    const makeRow = (rowOpts: {
+      icon: ComponentType;
+      label: string;
+      sub?: string;
+      subAccent?: boolean;
+      kind: 'chevron' | 'switch';
+      checked?: boolean;
+      disabled?: boolean;
+      testId: string;
+      onClick: () => void;
+    }) => {
+      const row = document.createElement('div');
+      row.className = 'mono-more-row' + (rowOpts.checked ? ' is-on' : '');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mono-more-row-main';
+      btn.setAttribute('data-mono', rowOpts.testId);
+      if (rowOpts.kind === 'switch') {
+        btn.setAttribute('role', 'switch');
+        btn.setAttribute('aria-checked', String(!!rowOpts.checked));
+      }
+      if (rowOpts.disabled) btn.disabled = true;
+
+      const ico = document.createElement('span');
+      ico.className = 'mono-more-row-ico';
+      ico.append(ph(rowOpts.icon, 20));
+
+      const copy = document.createElement('span');
+      copy.className = 'mono-more-row-copy';
+      const lbl = document.createElement('span');
+      lbl.className = 'mono-more-row-label';
+      lbl.textContent = rowOpts.label;
+      copy.appendChild(lbl);
+      if (rowOpts.sub) {
+        const sub = document.createElement('span');
+        sub.className = 'mono-more-row-sub' + (rowOpts.subAccent ? ' is-accent' : '');
+        sub.textContent = rowOpts.sub;
+        copy.appendChild(sub);
+      }
+
+      const end = document.createElement('span');
+      end.className = 'mono-more-row-end';
+      if (rowOpts.kind === 'switch') {
+        const sw = document.createElement('span');
+        sw.className = 'mono-switch' + (rowOpts.checked ? ' is-on' : '');
+        sw.setAttribute('aria-hidden', 'true');
+        end.appendChild(sw);
+      } else {
+        end.append(ph(CaretRightIcon, 16, 'bold'));
+      }
+
+      btn.append(ico, copy, end);
+      btn.addEventListener('click', rowOpts.onClick);
+      row.appendChild(btn);
+      return row;
+    };
+
+    // 1. Paste image from clipboard (Notes only)
+    if (currentTab === 'notes') {
+      list.appendChild(
+        makeRow({
+          icon: ClipboardIcon,
+          label: 'Paste image from clipboard',
+          kind: 'chevron',
+          testId: 'more-paste-img',
+          onClick: () => void pasteImageFromClipboard()
+        })
+      );
+    }
+
+    // 2. Mark as sensitive (NSFW / NIP-36 content-warning)
+    list.appendChild(
+      makeRow({
+        icon: EyeSlashIcon,
+        label: 'Mark as sensitive',
+        sub: isSensitive ? 'Adds NSFW content warning tag' : undefined,
+        subAccent: isSensitive,
+        kind: 'switch',
+        checked: isSensitive,
+        testId: 'more-nsfw',
+        onClick: () => {
+          isSensitive = !isSensitive;
+          paintOptionChips();
+          renderMoreOptions();
+        }
+      })
+    );
+
+    // 3. Proof of work (toggle + difficulty pills)
+    const powDisabled = scheduledAt !== null;
+    const powOn = !powDisabled && powBits !== null;
+    const powRow = makeRow({
+      icon: ShieldIcon,
+      label: 'Proof of work',
+      sub: powDisabled
+        ? 'Off while a schedule time is set.'
+        : powOn && powBits !== null
+          ? `${powBits} bits · ${powLevelFor(powBits).cost}`
+          : 'Mine proof of work into this note.',
+      kind: 'switch',
+      checked: powOn,
+      disabled: powDisabled,
+      testId: 'more-pow',
+      onClick: () => {
+        if (powDisabled) return;
+        powBits = powBits !== null ? null : (powSettingSeen ?? 16);
+        paintOptionChips();
+        renderMoreOptions();
+        positionMorePopover();
+      }
     });
-    row.append(document.createTextNode('Send countdown'), box);
-    timerPopover.appendChild(row);
-    if (settings.postCountdownEnabled) {
-      const secsRow = document.createElement('div');
-      secsRow.className = 'mono-timer-secs';
+    if (powOn && powBits !== null) {
+      const subRow = document.createElement('div');
+      subRow.className = 'mono-more-subrow';
+      for (const lvl of POW_LEVELS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'mono-more-pill' + (powBits === lvl.bits ? ' on' : '');
+        b.textContent = `${lvl.bits}`;
+        b.title = `${lvl.bits} bits · ${lvl.cost}`;
+        b.addEventListener('click', () => {
+          powBits = lvl.bits;
+          paintOptionChips();
+          renderMoreOptions();
+        });
+        subRow.appendChild(b);
+      }
+      powRow.appendChild(subRow);
+    }
+    list.appendChild(powRow);
+
+    // 4. Schedule post
+    const schedSub =
+      scheduledAt !== null ? formatScheduleTime(scheduledAt, Math.floor(Date.now() / 1000)) : undefined;
+    list.appendChild(
+      makeRow({
+        icon: CalendarBlankIcon,
+        label: 'Schedule post',
+        sub: schedSub,
+        subAccent: scheduledAt !== null,
+        kind: 'chevron',
+        checked: scheduledAt !== null,
+        testId: 'more-schedule',
+        onClick: () => {
+          moreView = 'schedule';
+          renderMoreOptions();
+          positionMorePopover();
+        }
+      })
+    );
+
+    // 5. Send countdown (toggle + seconds pills)
+    const tSettings = get(timerSettings);
+    const timerRow = makeRow({
+      icon: ClockIcon,
+      label: 'Send countdown',
+      sub: tSettings.postCountdownEnabled
+        ? `Wait ${tSettings.postCountdownSecs}s before sending`
+        : 'Brief undo window before posting',
+      kind: 'switch',
+      checked: tSettings.postCountdownEnabled,
+      testId: 'more-countdown',
+      onClick: () => {
+        const cur = get(timerSettings);
+        void saveTimerSettings({ ...cur, postCountdownEnabled: !cur.postCountdownEnabled });
+        renderMoreOptions();
+        positionMorePopover();
+      }
+    });
+    if (tSettings.postCountdownEnabled) {
+      const subRow = document.createElement('div');
+      subRow.className = 'mono-more-subrow';
       for (const secs of [5, 10, 15, 30]) {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'tool-btn' + (settings.postCountdownSecs === secs ? ' on' : '');
+        b.className = 'mono-more-pill' + (tSettings.postCountdownSecs === secs ? ' on' : '');
         b.textContent = `${secs}s`;
         b.addEventListener('click', () => {
           void saveTimerSettings({ ...get(timerSettings), postCountdownSecs: secs });
-          paintTimerPopover();
+          renderMoreOptions();
         });
-        secsRow.appendChild(b);
+        subRow.appendChild(b);
       }
-      timerPopover.appendChild(secsRow);
+      timerRow.appendChild(subRow);
     }
-    segs.timer.classList.toggle('on', settings.postCountdownEnabled);
+    list.appendChild(timerRow);
+
+    moreSheet.appendChild(list);
   }
-  function toggleTimerPopover() {
-    closeRelayPopover();
-    timerPopover.hidden = !timerPopover.hidden;
-    if (!timerPopover.hidden) paintTimerPopover();
-  }
-  const unsubTimer = timerSettings.subscribe((t) => segs.timer.classList.toggle('on', t.postCountdownEnabled));
+
+  moreLayer.addEventListener('click', (e) => {
+    if (e.target === moreLayer) closeMoreOptions(true);
+  });
+
+  const unsubPow = timerSettings.subscribe((t) => {
+    const fromSettings = isPowBits(t.powBits) ? t.powBits : null;
+    if (fromSettings !== powSettingSeen) {
+      powSettingSeen = fromSettings;
+      powBits = fromSettings;
+    }
+    paintOptionChips();
+    if (!moreLayer.hidden && moreView === 'main') renderMoreOptions();
+  });
 
   function paintSegments() {
     const shown = SEGS_BY_TAB[currentTab];
@@ -3197,7 +3935,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       b.style.display = shown.includes(name as keyof typeof segs) ? '' : 'none';
     }
     actionsEl.style.display = shown.length ? '' : 'none';
-    timerPopover.hidden = true;
+    closeMoreOptions();
+    paintOptionChips();
   }
 
   // ── polls: the same draft, raised on the Polls tab ──────────
@@ -3614,7 +4353,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
 
   function saveAndClearComposer() {
     closeRelayPopover();
-    timerPopover.hidden = true;
+    closeMoreOptions();
     closeDraftsPane();
     if (countdownRaf !== null) stopCountdown();
     if (showPreview) setPreview('write');
@@ -3629,7 +4368,10 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       }
       parked[editorTab] = null;
       replyTo = null;
+      isSensitive = false;
+      scheduledAt = null;
       paintReplySlot();
+      paintOptionChips();
       loadEditor(null);
       if (currentTab === 'polls') {
         pollEditor.addBtn.click();
@@ -3740,12 +4482,21 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   segs.relays.setAttribute('aria-haspopup', 'dialog');
   segs.relays.setAttribute('aria-expanded', 'false');
   const onRelayPointerDown = (e: PointerEvent) => {
-    if (relayPopover.hidden) return;
     const target = e.target as Node | null;
-    if (target && (relayPopover.contains(target) || segs.relays.contains(target))) return;
-    closeRelayPopover();
+    if (!relayPopover.hidden && (!target || (!relayPopover.contains(target) && !segs.relays.contains(target)))) {
+      closeRelayPopover();
+    }
+    if (!moreLayer.hidden && (!target || (!moreSheet.contains(target) && !segs.more.contains(target)))) {
+      closeMoreOptions();
+    }
   };
   const onRelayKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && !moreLayer.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMoreOptions(true);
+      return;
+    }
     if (e.key === 'Escape' && !relayPopover.hidden) {
       e.preventDefault();
       e.stopPropagation();
@@ -3847,6 +4598,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     readLayoutMetrics();
     syncDockState();
     positionRelayPopover();
+    positionMorePopover();
   };
   const onScroll = () => syncDockState();
   const onSelectionChange = () => {
@@ -3881,6 +4633,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
             syncDockState();
             keepCaretClear();
             positionRelayPopover();
+            positionMorePopover();
           });
         })
       : null;
@@ -3923,7 +4676,6 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       document.removeEventListener('selectionchange', onSelectionChange);
       document.removeEventListener('pointerdown', onRelayPointerDown, true);
       document.removeEventListener('keydown', onRelayKeyDown, true);
-      unsubTimer();
       unsubPow();
       releaseGifRoute();
       window.removeEventListener('resize', onResize);
