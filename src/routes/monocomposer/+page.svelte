@@ -8,6 +8,9 @@
   import { ndk, userPublickey } from '$lib/nostr';
   import { theme } from '$lib/themeStore';
   import { mountMonoComposer, type MonoTab } from '$lib/sidecar/mount';
+  import SunIcon from 'phosphor-svelte/lib/Sun';
+  import MoonIcon from 'phosphor-svelte/lib/Moon';
+  import SignOutIcon from 'phosphor-svelte/lib/SignOut';
   import CreateMenuButton from '../../components/CreateMenuButton.svelte';
   import {
     connectBunker,
@@ -536,7 +539,7 @@
 </svelte:head>
 
 <div class="mono-standalone">
-  <header class="mono-topbar">
+  <header class="mono-topbar" class:is-authed={Boolean(authUser && activeSigner)}>
     <div class="mono-brand">
       <img
         src="/zapcooking-text-light.svg"
@@ -551,10 +554,12 @@
       <span class="mono-brand-pill">Monocomposer</span>
     </div>
 
-    <div class="mono-topbar-controls">
-      {#if authUser && activeSigner}
-        <span class="mono-nip05-badge" title={authUser.nip05}>{authUser.nip05}</span>
-        <span class="mono-signer-tag">{activeSigner.type === 'nip46' ? 'NIP-46' : 'NIP-07'}</span>
+    {#if authUser && activeSigner}
+      <div class="mono-topbar-session">
+        <div class="mono-topbar-identity">
+          <span class="mono-nip05-badge" title={authUser.nip05}>{authUser.nip05}</span>
+          <span class="mono-signer-tag">{activeSigner.type === 'nip46' ? 'NIP-46' : 'NIP-07'}</span>
+        </div>
         <button
           type="button"
           class="mono-top-btn"
@@ -565,20 +570,39 @@
         >
           {dryRun ? 'Dry run: ON' : 'Live'}
         </button>
-      {/if}
+      </div>
+    {/if}
 
+    <div class="mono-topbar-actions">
       <button
         type="button"
-        class="mono-top-btn mono-top-btn-ghost"
-        aria-label="Toggle color theme"
+        class="mono-top-btn mono-top-btn-ghost mono-top-btn-iconable"
+        aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
+        title={darkMode ? 'Light mode' : 'Dark mode'}
         on:click={toggleTheme}
       >
-        {darkMode ? 'Light' : 'Dark'}
+        <span class="mono-btn-icon" aria-hidden="true">
+          {#if darkMode}
+            <SunIcon size={15} weight="bold" />
+          {:else}
+            <MoonIcon size={15} weight="bold" />
+          {/if}
+        </span>
+        <span class="mono-btn-label">{darkMode ? 'Light' : 'Dark'}</span>
       </button>
 
       {#if authUser && activeSigner}
-        <button type="button" class="mono-top-btn mono-top-btn-ghost" on:click={handleSignOut}>
-          Sign out
+        <button
+          type="button"
+          class="mono-top-btn mono-top-btn-ghost mono-top-btn-iconable"
+          aria-label="Sign out"
+          title="Sign out"
+          on:click={handleSignOut}
+        >
+          <span class="mono-btn-icon" aria-hidden="true">
+            <SignOutIcon size={15} weight="bold" />
+          </span>
+          <span class="mono-btn-label">Sign out</span>
         </button>
       {/if}
     </div>
@@ -792,12 +816,6 @@
     display: block;
   }
 
-  @media (max-width: 480px) {
-    .mono-brand-logo {
-      height: 12px;
-    }
-  }
-
   .mono-brand-pill {
     font-size: 11px;
     font-weight: 600;
@@ -807,13 +825,32 @@
     background: color-mix(in srgb, var(--color-primary) 10%, transparent);
     border-radius: 999px;
     padding: 2px 9px;
+    white-space: nowrap;
   }
 
-  .mono-topbar-controls {
+  .mono-topbar-session {
     display: flex;
     align-items: center;
     gap: 8px;
-    flex-wrap: wrap;
+    margin-inline-start: auto;
+    min-width: 0;
+  }
+
+  .mono-topbar-identity {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .mono-topbar-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .mono-topbar:not(.is-authed) .mono-topbar-actions {
     margin-inline-start: auto;
   }
 
@@ -840,10 +877,15 @@
     border-radius: 999px;
     padding: 3px 8px;
     white-space: nowrap;
+    flex-shrink: 0;
   }
 
   .mono-top-btn {
     appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
     font: inherit;
     font-size: 12px;
     font-weight: 600;
@@ -854,7 +896,93 @@
     padding: 5px 11px;
     cursor: pointer;
     white-space: nowrap;
-    transition: border-color 140ms ease, background-color 140ms ease;
+    transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+  }
+
+  .mono-btn-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+  }
+
+  @media (max-width: 720px) {
+    .mono-topbar {
+      padding: 8px 12px;
+      gap: 8px;
+    }
+
+    .mono-brand {
+      order: 1;
+      flex: 1 1 auto;
+      min-width: 0;
+      gap: 7px;
+    }
+
+    .mono-brand-logo {
+      height: 12px;
+    }
+
+    .mono-brand-pill {
+      font-size: 10px;
+      padding: 2px 7px;
+    }
+
+    .mono-topbar-actions {
+      order: 2;
+      gap: 6px;
+      margin-inline-start: auto;
+    }
+
+    .mono-top-btn-iconable {
+      width: 32px;
+      height: 32px;
+      padding: 0;
+    }
+
+    .mono-btn-label {
+      display: none;
+    }
+
+    .mono-topbar-session {
+      order: 3;
+      flex: 1 0 100%;
+      margin-inline-start: 0;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 8px;
+      border-top: 1px solid color-mix(in srgb, var(--color-input-border, rgba(128, 128, 128, 0.22)) 65%, transparent);
+    }
+
+    .mono-topbar-identity {
+      flex: 1 1 auto;
+      min-width: 0;
+    }
+
+    .mono-nip05-badge {
+      max-width: none;
+      flex: 0 1 auto;
+      min-width: 0;
+      padding: 3px 9px;
+      font-size: 11.5px;
+    }
+
+    .mono-signer-tag {
+      font-size: 10.5px;
+      padding: 2px 7px;
+    }
+
+    .mono-topbar-session .mono-top-btn {
+      flex-shrink: 0;
+      padding: 4px 10px;
+      font-size: 11.5px;
+    }
+  }
+
+  @media (max-width: 360px) {
+    .mono-brand-logo {
+      height: 11px;
+    }
   }
 
   .mono-top-btn:hover {
