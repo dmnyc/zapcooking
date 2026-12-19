@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { goto } from '$app/navigation';
   import { openMonoComposer, openMonoComposerDrafts, monoDraftCount } from '$lib/monoComposerStore';
+  import type { MonoTab } from '$lib/sidecar/mount';
   import { page } from '$app/stores';
   import { requireAuth } from '$lib/auth/requireAuth';
   import { clickOutside } from '$lib/clickOutside';
@@ -19,6 +20,9 @@
   export let variant: 'floating' | 'header' = 'header';
   export let showLabel = true;
   export let className = '';
+  export let disableGoLive = false;
+  export let onSelectTab: ((tab: MonoTab) => void) | null = null;
+  export let onSelectDrafts: (() => void) | null = null;
 
   let showMenu = false;
   let longPressTimer: ReturnType<typeof setTimeout> | null = null;
@@ -42,7 +46,7 @@
   // label and is taken to the membership page; anyone else goes to the
   // host page, and the server decides who may host.
   $: livePk = $userPublickey ? $userPublickey.toLowerCase() : '';
-  $: if (livePk) queueMembershipLookup(livePk);
+  $: if (livePk && !disableGoLive) queueMembershipLookup(livePk);
   $: liveAccess = goLiveAccess(livePk ? $membershipStatusMap[livePk] : undefined);
 
   // Read each time the menu opens: drafts are saved as you type, so a count
@@ -61,29 +65,46 @@
   // the moment it's chosen, then carries on into the editor.
   async function openRecipe() {
     closeMenu();
+    if (onSelectTab) {
+      onSelectTab('recipes');
+      return;
+    }
     if (!(await requireAuth({ kind: 'post', reason: 'Sign in to share a recipe' }))) return;
     openMonoComposer('recipes');
   }
 
   async function openPost() {
     closeMenu();
+    if (onSelectTab) {
+      onSelectTab('notes');
+      return;
+    }
     if (!(await requireAuth({ kind: 'post', reason: 'Sign in to post' }))) return;
     openMonoComposer('notes');
   }
 
   async function openRead() {
     closeMenu();
+    if (onSelectTab) {
+      onSelectTab('reads');
+      return;
+    }
     if (!(await requireAuth({ kind: 'post', reason: 'Sign in to write an article' }))) return;
     openMonoComposer('reads');
   }
 
   async function openDrafts() {
     closeMenu();
+    if (onSelectDrafts) {
+      onSelectDrafts();
+      return;
+    }
     if (!(await requireAuth({ kind: 'post', reason: 'Sign in to see your drafts' }))) return;
     openMonoComposerDrafts();
   }
 
   async function openLive() {
+    if (disableGoLive) return;
     closeMenu();
     if (!(await requireAuth({ kind: 'post', reason: 'Sign in to go live' }))) return;
     goto(liveAccess === 'non_member' ? LIVE_MEMBERSHIP_PATH : '/live/new');
@@ -342,12 +363,20 @@
     <button
       type="button"
       class="create-menu-item"
-      tabindex={showMenu && !isCancelMode ? 0 : -1}
+      class:create-menu-item-disabled={disableGoLive}
+      disabled={disableGoLive}
+      aria-disabled={disableGoLive || undefined}
+      title={disableGoLive ? 'Go live is disabled in this demo' : undefined}
+      tabindex={!disableGoLive && showMenu && !isCancelMode ? 0 : -1}
       on:click={openLive}
     >
       <span class="create-menu-item-icon"><BroadcastIcon size={20} /></span>
       <span>Go live</span>
-      {#if liveAccess === 'non_member'}<span class="create-menu-cookplus">Cook+</span>{/if}
+      {#if disableGoLive}
+        <span class="create-menu-demo-off">Off</span>
+      {:else if liveAccess === 'non_member'}
+        <span class="create-menu-cookplus">Cook+</span>
+      {/if}
     </button>
     <!-- Drafts is where you go back to, not a new thing: set apart. -->
     <hr class="create-menu-divider" aria-hidden="true" />
@@ -699,6 +728,30 @@
 
   .create-menu-item-disabled:hover {
     background: transparent;
+  }
+
+  .create-menu-open .create-menu-panel-floating .create-menu-item.create-menu-item-disabled {
+    opacity: 0.45;
+  }
+
+  .create-menu-panel-floating .create-menu-item.create-menu-item-disabled:hover,
+  .create-menu-panel-floating .create-menu-item.create-menu-item-disabled:focus-visible {
+    background: transparent;
+  }
+
+  .create-menu-panel-floating .create-menu-item.create-menu-item-disabled:hover .create-menu-item-icon,
+  .create-menu-panel-floating .create-menu-item.create-menu-item-disabled:focus-visible .create-menu-item-icon {
+    color: var(--color-text-secondary);
+  }
+
+  .create-menu-demo-off {
+    margin-left: auto;
+    padding: 0.05rem 0.45rem;
+    border-radius: 9999px;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    color: var(--color-text-secondary);
+    border: 1px solid var(--color-input-border);
   }
 
   .create-menu-item-disabled .coming-soon-label {
