@@ -283,7 +283,8 @@
   $: canonical = `${siteUrl}${$page.url.pathname === '/' ? '' : $page.url.pathname}`;
 
   // Standalone /monocomposer owns its own topbar, NIP-05 gate, and chrome.
-  $: standaloneMono = $page.url.pathname.replace(/\/$/, '') === '/monocomposer';
+  $: standaloneMono =
+    $page.route.id === '/monocomposer' || $page.url.pathname.replace(/\/$/, '') === '/monocomposer';
   // Cheffy’s Table and standalone /monocomposer own their compact HUD.
   $: kitchenMode = standaloneMono || $page.url.pathname.replace(/\/$/, '') === '/cheffys-table';
 
