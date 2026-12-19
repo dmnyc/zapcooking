@@ -648,10 +648,16 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       margin: 2px -20px -20px;
       padding: 10px 20px 20px;
     }
+    :scope.meme-overlay .meme-adjust-tools {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    :scope.meme-overlay .meme-adjust-tools.hidden { display: none; }
     :scope.meme-overlay .meme-adjust-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px 14px;
+      gap: 8px 16px;
     }
     :scope.meme-overlay .meme-adjust-row {
       display: flex;
@@ -661,7 +667,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       color: var(--text-2);
     }
     :scope.meme-overlay .meme-adjust-label {
-      min-width: 66px;
+      min-width: 68px;
       font-weight: 500;
       user-select: none;
       cursor: pointer;
@@ -675,35 +681,52 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     }
     :scope.meme-overlay .meme-adjust-slider:disabled { opacity: 0.4; cursor: not-allowed; }
     :scope.meme-overlay .meme-adjust-val {
-      min-width: 30px;
+      min-width: 34px;
       text-align: end;
       font-size: 12px;
       font-weight: 600;
       color: var(--text);
       font-variant-numeric: tabular-nums;
     }
+    :scope.meme-overlay .meme-adjust-tools .meme-color-actions {
+      padding-top: 10px;
+      border-top: 1px solid var(--border);
+      gap: 8px;
+    }
     :scope.meme-overlay .meme-sepia-tray {
       display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px 12px;
-      padding: 8px 10px;
-      border-radius: 9px;
+      flex-direction: column;
+      gap: 8px;
+      padding: 10px 12px;
+      border-radius: 10px;
       background: var(--velvet-2, rgba(255, 255, 255, 0.04));
       border: 1px solid var(--border);
     }
     :scope.meme-overlay .meme-sepia-tray.hidden { display: none; }
     :scope.meme-overlay .meme-sepia-tray .meme-tone-group {
-      flex: 1 1 240px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 6px;
+      width: 100%;
+    }
+    :scope.meme-overlay .meme-sepia-tray .meme-tone-btn {
+      justify-content: center;
+      height: 30px;
+      padding: 0 8px;
+      white-space: nowrap;
     }
     :scope.meme-overlay .meme-sepia-amt-row {
-      flex: 1 1 160px;
-      min-width: 150px;
+      width: 100%;
     }
-    :scope.meme-overlay .meme-sepia-amt-label { min-width: 54px; }
+    :scope.meme-overlay .meme-sepia-amt-label { min-width: 60px; }
     :scope.meme-overlay .meme-sepia-amt-val { min-width: 36px; }
     @media (max-width: 520px) {
       :scope.meme-overlay .meme-adjust-grid { grid-template-columns: 1fr; gap: 6px; }
+    }
+    @media (max-width: 420px) {
+      :scope.meme-overlay .meme-sepia-tray .meme-tone-group {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
     }
     @media (max-width: 520px) {
       :scope.meme-overlay .modal.meme-modal { padding: 14px; gap: 10px; }
