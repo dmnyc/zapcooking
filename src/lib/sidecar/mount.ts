@@ -26,6 +26,7 @@ import styles from '$lib/vendor/sidecar/sidecar-styles.css?raw';
 import theme from '$lib/vendor/sidecar/zapcooking-theme.css?raw';
 import memeFonts from '$lib/vendor/sidecar/meme-fonts.css?raw';
 import { getCurrentRelays } from '$lib/nostr';
+import { getOutboxRelays, getOutboxRelaysMany } from '$lib/relayListCache';
 import { get } from 'svelte/store';
 import { timerSettings, loadTimerSettings, saveTimerSettings } from '$lib/timerSettings';
 // Host services first (they set window.SidecarI18n and window.NostrTools),
@@ -185,6 +186,8 @@ interface MountOptions {
    * (Memeify) is open above it. */
   onModalSuspend?: (suspended: boolean) => void;
   onTabChange?: (tab: MonoTab) => void;
+  /** Dev-only optional reply-to field for kind-1 notes (matching Sidecar's test composer). */
+  devReplyTo?: boolean;
 }
 
 const RECIPE_CATEGORY_CHIPS = ['Turkey', 'Roast', 'Pie', 'Squash', 'Potato', 'Bread', 'Soup'];
@@ -216,6 +219,34 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       linkBareRefs(text: string, NT: unknown): string;
       proseWithQuotes(prose: string, media: unknown[]): string;
       noteBodyTags(prose: string, NT: unknown, threadTags: unknown[]): { p: string[][]; q: string[][]; t: string[][] };
+      parseEventRef(text: string, NT: unknown): {
+        id?: string;
+        author?: string;
+        relays?: string[];
+        address?: { kind: number; pubkey: string; identifier: string };
+      } | null;
+      fetchEventRef(
+        ref: unknown,
+        via: {
+          ownRelays: () => string[];
+          outboxOf: (pk: string) => Promise<string[]>;
+          get: (relays: string[], filter: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
+        }
+      ): Promise<{
+        id: string;
+        pubkey: string;
+        kind: number;
+        tags: string[][];
+        content: string;
+        created_at: number;
+      } | null>;
+      replyTags(
+        target: Record<string, unknown>,
+        selfPubkey: string,
+        hints?: Record<string, string>
+      ): { kind: number; tags: string[][] };
+      replyHintAuthors(target: Record<string, unknown>): string[];
+      makeMediaExpandable(box: HTMLElement, body: HTMLElement): void;
       composeNoteContent: (text: string, media: unknown[]) => string;
       previewNoteContent: (text: string, media: unknown[]) => string;
       // On the core itself, not the installed controller: it takes its pool
@@ -799,6 +830,116 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         padding: 10px 14px 14px;
       }
     }
+    /* Dev-only optional reply-to field for kind-1 notes (matches Sidecar's test composer). */
+    .mono-dev-reply {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin: 0 0 12px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--velvet-2, rgba(255, 255, 255, 0.03));
+      border: 1px dashed var(--border);
+    }
+    .compose-sheet.mono-previewing .mono-dev-reply { display: none; }
+    .mono-dev-reply-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .mono-dev-reply-head label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-2, var(--muted));
+      margin: 0;
+    }
+    .mono-dev-pill {
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      color: var(--accent);
+      border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+      background: color-mix(in srgb, var(--accent) 10%, transparent);
+      border-radius: 999px;
+      padding: 1px 7px;
+      white-space: nowrap;
+    }
+    .mono-dev-reply-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .mono-dev-reply-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg, var(--velvet-1));
+      color: var(--ink);
+      font: inherit;
+      font-size: 12.5px;
+    }
+    .mono-dev-reply-input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    .mono-dev-reply-btn {
+      flex: none;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--velvet-2, transparent);
+      color: var(--ink);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .mono-dev-reply-btn:hover:not(:disabled) {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .mono-dev-reply-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .mono-dev-reply-hint {
+      margin: 0;
+      font-size: 11.5px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+    .mono-dev-reply-hint.is-err { color: var(--red, #ef4444); }
+    .mono-reply-target {
+      margin: 0 0 12px;
+    }
+    .mono-reply-target .reply-target-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .mono-reply-clear {
+      margin-inline-start: auto;
+      appearance: none;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .mono-reply-clear:hover {
+      color: var(--ink);
+      border-color: var(--ink-2, var(--muted));
+    }
+    @media (max-width: 520px) {
+      .mono-dev-reply-row { flex-direction: column; align-items: stretch; }
+    }
   `;
   // Defaults (:root, now :scope) land on both .mono-root and .meme-overlay;
   // [data-theme="zapcooking"] on the page element and Memeify overlay
@@ -886,12 +1027,29 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   let repeatAsked: string | null = null;
   let repeatHoldUntil = 0;
   let repeatHoldTimer: ReturnType<typeof setTimeout> | null = null;
+  interface ReplyTargetEvent {
+    id: string;
+    pubkey: string;
+    kind: number;
+    tags: string[][];
+    content: string;
+    created_at?: number;
+  }
+  const replySlot = el<HTMLElement>('reply-slot');
+  let replyTo: ReplyTargetEvent | null = null;
+  let devReplyInput: HTMLInputElement | null = null;
+  let devReplyBtn: HTMLButtonElement | null = null;
+  let devReplyHintEl: HTMLParagraphElement | null = null;
+  let devReplyLoading = false;
+
   const postLabelText = () =>
     repeatAsked !== null
       ? 'Post it again?'
       : currentTab === 'recipes' || currentTab === 'reads'
         ? 'Review'
-        : 'Post';
+        : currentTab === 'notes' && replyTo
+          ? 'Reply'
+          : 'Post';
   function clearRepeatAsked() {
     if (repeatAsked === null && !repeatHoldUntil) return;
     repeatAsked = null;
@@ -2159,11 +2317,226 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   let checkingPost = false;
   let pendingFingerprint = '';
 
+  function setDevReplyHint(msg: string, isErr = false) {
+    if (!devReplyHintEl) return;
+    devReplyHintEl.textContent = msg;
+    devReplyHintEl.classList.toggle('is-err', isErr);
+  }
+
+  function clearReplyTarget() {
+    replyTo = null;
+    errEl.textContent = '';
+    clearRepeatAsked();
+    paintReplySlot();
+    postLabel.textContent = postLabelText();
+    refreshPostState();
+  }
+
+  async function loadDevReply() {
+    if (devReplyLoading || posting || !devReplyInput) return;
+    const raw = devReplyInput.value.trim();
+    if (!raw) {
+      setDevReplyHint('Optional. Paste a kind 1 note1…, nevent1… or 64-char hex and press Enter.');
+      return;
+    }
+    const ref = SidecarCore.parseEventRef(raw, deps.NT);
+    if (!ref || ref.address || !ref.id) {
+      setDevReplyHint('Not a kind 1 note ID. Use note1…, nevent1… or 64 hex characters.', true);
+      return;
+    }
+    devReplyLoading = true;
+    if (devReplyBtn) devReplyBtn.disabled = true;
+    setDevReplyHint('Looking for the note…');
+    try {
+      const poolQuery = deps.poolQuerySync as (
+        relays: string[],
+        filter: Record<string, unknown>
+      ) => Promise<Record<string, unknown>[]>;
+      const ev = await SidecarCore.fetchEventRef(ref, {
+        ownRelays: () => getCurrentRelays(),
+        outboxOf: (pk) => getOutboxRelays(pk).catch(() => []),
+        get: async (relays, filter) => {
+          const evs = await poolQuery(relays, filter);
+          return evs[0] ?? null;
+        }
+      });
+      if (!ev) {
+        setDevReplyHint('No relay returned that note.', true);
+        return;
+      }
+      if (ev.kind !== 1) {
+        setDevReplyHint(`Only kind 1 notes are supported here (loaded kind ${ev.kind}).`, true);
+        return;
+      }
+      replyTo = {
+        id: ev.id,
+        pubkey: ev.pubkey,
+        kind: ev.kind,
+        tags: Array.isArray(ev.tags) ? ev.tags : [],
+        content: ev.content || '',
+        created_at: ev.created_at
+      };
+      errEl.textContent = '';
+      clearRepeatAsked();
+      paintReplySlot();
+      postLabel.textContent = postLabelText();
+      refreshPostState();
+      editorApi.focus();
+    } catch (e) {
+      setDevReplyHint(String((e as Error)?.message || 'Could not load that note.'), true);
+    } finally {
+      devReplyLoading = false;
+      if (devReplyBtn) devReplyBtn.disabled = false;
+    }
+  }
+
+  function paintReplySlot() {
+    if (!opts.devReplyTo || currentTab !== 'notes') {
+      replySlot.hidden = true;
+      replySlot.replaceChildren();
+      devReplyInput = null;
+      devReplyBtn = null;
+      devReplyHintEl = null;
+      return;
+    }
+    replySlot.hidden = false;
+    replySlot.replaceChildren();
+    devReplyInput = null;
+    devReplyBtn = null;
+    devReplyHintEl = null;
+
+    if (replyTo) {
+      const target = replyTo;
+      const card = document.createElement('div');
+      card.className = 'reply-target is-open mono-reply-target';
+
+      const labelRow = document.createElement('div');
+      labelRow.className = 'reply-target-label';
+      const labelText = document.createElement('span');
+      labelText.textContent = 'Replying to';
+      const kindBadge = document.createElement('span');
+      kindBadge.className = 'reply-target-kind';
+      kindBadge.textContent = 'Kind 1';
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'mono-reply-clear';
+      clearBtn.textContent = 'Clear';
+      clearBtn.setAttribute('aria-label', 'Clear reply target');
+      clearBtn.addEventListener('click', clearReplyTarget);
+      labelRow.append(labelText, kindBadge, clearBtn);
+
+      const who = document.createElement('div');
+      who.className = 'reply-target-who';
+      const av = document.createElement('span');
+      av.className = 'avatar reply-target-av';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'reply-target-name';
+
+      const cached = (deps.cachedProfile as (pk: string) => { name?: string; picture?: string } | null)(target.pubkey);
+      const shortPk = target.pubkey ? `${target.pubkey.slice(0, 8)}…${target.pubkey.slice(-4)}` : 'Unknown';
+      applyAvatar(av, cached || undefined);
+      nameEl.textContent = cached?.name || shortPk;
+      who.append(av, nameEl);
+
+      const fetchProfile = deps.fetchPreviewProfile as (
+        pk: string
+      ) => Promise<{ name?: string; picture?: string } | null>;
+      if (target.pubkey && fetchProfile) {
+        void fetchProfile(target.pubkey)
+          .then((profile) => {
+            if (!who.isConnected || !profile) return;
+            applyAvatar(av, profile);
+            if (profile.name) nameEl.textContent = profile.name;
+          })
+          .catch(() => {});
+      }
+
+      const body = document.createElement('div');
+      body.className = 'reply-target-body';
+      const renderNoteText = (composer as unknown as {
+        renderNoteText?: (el: HTMLElement, text: string, cap?: number) => void;
+      }).renderNoteText;
+      if (typeof renderNoteText === 'function') {
+        renderNoteText(body, target.content || '', Infinity);
+      } else {
+        body.textContent = target.content || '';
+      }
+      SidecarCore.makeMediaExpandable(card, body);
+
+      card.append(labelRow, who, body);
+      replySlot.appendChild(card);
+      return;
+    }
+
+    const wrap = document.createElement('div');
+    wrap.className = 'mono-dev-reply';
+
+    const head = document.createElement('div');
+    head.className = 'mono-dev-reply-head';
+    const label = document.createElement('label');
+    label.htmlFor = 'mono-dev-reply-input';
+    label.textContent = 'Reply to';
+    const pill = document.createElement('span');
+    pill.className = 'mono-dev-pill';
+    pill.textContent = 'Dev · Kind 1';
+    head.append(label, pill);
+
+    const row = document.createElement('div');
+    row.className = 'mono-dev-reply-row';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'mono-dev-reply-input';
+    input.className = 'mono-dev-reply-input';
+    input.placeholder = 'note1…, nevent1… or 64-char hex (optional)';
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mono-dev-reply-btn';
+    btn.textContent = 'Load';
+    row.append(input, btn);
+
+    const hint = document.createElement('p');
+    hint.className = 'mono-dev-reply-hint';
+    hint.textContent = 'Optional. Paste a kind 1 note1…, nevent1… or 64-char hex and press Enter.';
+
+    devReplyInput = input;
+    devReplyBtn = btn;
+    devReplyHintEl = hint;
+
+    btn.addEventListener('click', () => void loadDevReply());
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void loadDevReply();
+      }
+    });
+    input.addEventListener('paste', () => {
+      setTimeout(() => {
+        if (devReplyInput && SidecarCore.parseEventRef(devReplyInput.value, deps.NT)) {
+          void loadDevReply();
+        }
+      }, 0);
+    });
+    input.addEventListener('input', () => {
+      if (!input.value.trim()) {
+        setDevReplyHint('Optional. Paste a kind 1 note1…, nevent1… or 64-char hex and press Enter.');
+        errEl.textContent = '';
+      }
+    });
+
+    wrap.append(head, row, hint);
+    replySlot.appendChild(wrap);
+  }
+
   function postValidation(): string | null {
     if (currentTab !== 'notes' && currentTab !== 'polls')
       return 'Recipes and Reads go out through Review — that lands with the longform port.';
     if (currentTab === 'polls' && pollDraft && !SidecarCore.pollDraftIsPostable(pollDraft))
       return 'A poll needs its question and two filled options.';
+    if (currentTab === 'notes' && devReplyInput && devReplyInput.isConnected && devReplyInput.value.trim() && !replyTo)
+      return 'Load the reply-to note first (press Enter or click Load), or clear the field.';
     return null;
   }
 
@@ -2225,7 +2598,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       fp = await SidecarCore.postFingerprint(
         me(),
         { text: editorApi.getText(), media, poll: currentTab === 'polls' ? pollDraft : null },
-        null
+        currentTab === 'notes' ? replyTo : null
       );
     } catch {
       fp = '';
@@ -2324,11 +2697,34 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     // A bare npub/nevent becomes its nostr: form first, so it tags and
     // renders as a reference.
     const text = SidecarCore.linkBareRefs(composer.serializeEditor(editorApi.editor), deps.NT);
+    let reply: { kind: number; tags: string[][] } | null = null;
+    if (!asPoll && replyTo) {
+      const hints: Record<string, string> = {};
+      try {
+        const hintAuthors = SidecarCore.replyHintAuthors(replyTo);
+        if (hintAuthors.length) {
+          const outboxMap = await Promise.race([
+            getOutboxRelaysMany(hintAuthors),
+            new Promise<Map<string, string[]>>((res) => setTimeout(() => res(new Map()), 1500))
+          ]);
+          for (const [pk, urls] of outboxMap) {
+            if (urls && urls[0]) hints[pk] = urls[0];
+          }
+        }
+      } catch {
+        // Relay hints are optional; publish proceeds with empty hint slots if lookup fails.
+      }
+      reply = SidecarCore.replyTags(replyTo, me(), hints);
+    }
     // What the text tags: a p per person mentioned or quoted, a q per quoted
     // note (including a quote that sits in the attachments), a t per hashtag.
-    const body = SidecarCore.noteBodyTags(SidecarCore.proseWithQuotes(text, asPoll ? [] : media), deps.NT, []);
+    const body = SidecarCore.noteBodyTags(
+      SidecarCore.proseWithQuotes(text, asPoll ? [] : media),
+      deps.NT,
+      reply ? reply.tags : []
+    );
     const template = {
-      kind: asPoll ? SidecarCore.POLL_KIND : 1,
+      kind: asPoll ? SidecarCore.POLL_KIND : reply ? reply.kind : 1,
       // A poll carries no attachments (the core keeps the two apart); a
       // note's pictures ride in its content, as the preview shows them.
       content: asPoll ? text : SidecarCore.composeNoteContent(text, media),
@@ -2337,6 +2733,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         // The app's own tag, with its NIP-89 handler (as everything else it
         // publishes): clients show "via Zap Cooking" with its name and logo.
         ['client', CLIENT_TAG_IDENTIFIER, ZAP_COOKING_HANDLER_ADDRESS],
+        ...(reply ? reply.tags : []),
         ...body.p,
         ...body.q,
         ...body.t,
@@ -2392,6 +2789,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       pollDraft = null;
       if (currentTab === 'polls') setPane('polls');
     }
+    replyTo = null;
+    paintReplySlot();
     savedEl.textContent = '';
     tabDirty = false;
     clearRepeatAsked();
@@ -2490,6 +2889,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       }
       editorApi.setText('');
       media.length = 0;
+      replyTo = null;
+      paintReplySlot();
       renderThumbs();
       paintDraftsCount();
       savedEl.textContent = '';
@@ -3077,6 +3478,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     closeRelayPopover();
     errEl.textContent = '';
     postLabel.textContent = postLabelText();
+    paintReplySlot();
     paintSegments();
     paintNeed();
     paintCount();
@@ -3158,6 +3560,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         if (me()) void syncDrafts();
       }
       parked[editorTab] = null;
+      replyTo = null;
+      paintReplySlot();
       loadEditor(null);
       if (currentTab === 'polls') {
         pollEditor.addBtn.click();

@@ -242,6 +242,7 @@
       composerHandle = await mountMonoComposer(composerContainer, {
         tab: activeTab,
         live: !dryRun,
+        devReplyTo: true,
         onClose: closeComposerWindow,
         onTabChange: (nextTab) => {
           activeTab = nextTab;
@@ -270,6 +271,7 @@
       composerHandle = await mountMonoComposer(composerContainer, {
         tab: activeTab,
         live: !dryRun,
+        devReplyTo: true,
         onClose: closeComposerWindow,
         onTabChange: (nextTab) => {
           activeTab = nextTab;
