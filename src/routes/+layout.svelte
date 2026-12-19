@@ -282,8 +282,10 @@
   const ogImage = `${siteUrl}/social-share.png`;
   $: canonical = `${siteUrl}${$page.url.pathname === '/' ? '' : $page.url.pathname}`;
 
-  // Cheffy’s Table owns its compact HUD; shared authentication stays mounted.
-  $: kitchenMode = $page.url.pathname.replace(/\/$/, '') === '/cheffys-table';
+  // Standalone /monocomposer owns its own topbar, NIP-05 gate, and chrome.
+  $: standaloneMono = $page.url.pathname.replace(/\/$/, '') === '/monocomposer';
+  // Cheffy’s Table and standalone /monocomposer own their compact HUD.
+  $: kitchenMode = standaloneMono || $page.url.pathname.replace(/\/$/, '') === '/cheffys-table';
 
   // Skip layout OG tags on pages that set their own (recipe pages, note pages,
   // pack pages). When a page provides custom OG tags AND the layout also
@@ -294,7 +296,7 @@
   $: pathSegment = $page.url.pathname.split('/')[1] || '';
   // The persistent Cheffy messenger is hidden on the full Cheffy page
   // (redundant), the chrome-less messaging surfaces, and auth flows.
-  $: showCheffy = isCheffyRoute($page.url.pathname);
+  $: showCheffy = !standaloneMono && isCheffyRoute($page.url.pathname);
   // The public magazine supplies its own metadata while sharing the same
   // hydrated navigation, account controls and wallet as the rest of the app.
   $: landing = isLandingRoute($page.route.id);
@@ -642,7 +644,7 @@
   >
     {#if !kitchenMode}<OfflineIndicator />{/if}
     <div class="flex flex-col h-full overflow-hidden">
-      {#if $feedInitialLoadDone}
+      {#if !standaloneMono && $feedInitialLoadDone}
         <NotificationSubscriber />
       {/if}
       <!-- Fixed sidebar -->
@@ -738,7 +740,7 @@
       {#if $loginOverlayOpen}
         <LoginOverlay />
       {/if}
-      {#if authManager}
+      {#if !standaloneMono && authManager}
         <!-- The passkey/backup nudge shows only in Settings and Notifications
              (never floating); the dialog follows a failed one-prompt unlock. -->
         <AccountNudgeController />
