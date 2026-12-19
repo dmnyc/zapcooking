@@ -845,26 +845,57 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     .mono-dev-reply {
       display: flex;
       flex-direction: column;
-      gap: 6px;
-      margin: 0 0 12px;
-      padding: 10px 12px;
+      margin: 0 0 10px;
       border-radius: 10px;
       background: var(--velvet-2, rgba(255, 255, 255, 0.03));
       border: 1px dashed var(--border);
+      overflow: hidden;
     }
     .compose-sheet.mono-previewing .mono-dev-reply { display: none; }
-    .mono-dev-reply-head {
+    .mono-dev-reply-toggle {
+      appearance: none;
+      width: 100%;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-    }
-    .mono-dev-reply-head label {
+      padding: 7px 10px;
+      border: none;
+      background: transparent;
+      color: var(--ink-2, var(--muted));
+      font: inherit;
       font-size: 12px;
       font-weight: 600;
-      color: var(--ink-2, var(--muted));
-      margin: 0;
+      cursor: pointer;
+      text-align: left;
+      transition: color 0.15s, background-color 0.15s;
     }
+    .mono-dev-reply-toggle:hover {
+      color: var(--ink);
+      background: var(--hover-soft, rgba(255, 255, 255, 0.04));
+    }
+    .mono-dev-reply-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .mono-dev-reply-chev {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.16s ease;
+      transform: rotate(-90deg);
+    }
+    .mono-dev-reply.is-open .mono-dev-reply-chev {
+      transform: rotate(0deg);
+    }
+    .mono-dev-reply-body {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 0 10px 10px;
+    }
+    .mono-dev-reply-body[hidden] { display: none; }
     .mono-dev-pill {
       font-size: 10.5px;
       font-weight: 600;
@@ -947,9 +978,6 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     .mono-reply-clear:hover {
       color: var(--ink);
       border-color: var(--ink-2, var(--muted));
-    }
-    @media (max-width: 520px) {
-      .mono-dev-reply-row { flex-direction: column; align-items: stretch; }
     }
   `;
   // Defaults (:root, now :scope) land on both .mono-root and .meme-overlay;
@@ -1054,6 +1082,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   let devReplyBtn: HTMLButtonElement | null = null;
   let devReplyHintEl: HTMLParagraphElement | null = null;
   let devReplyLoading = false;
+  let devReplyExpanded = false;
 
   const postLabelText = () =>
     repeatAsked !== null
@@ -2349,12 +2378,12 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     if (devReplyLoading || posting || !devReplyInput) return;
     const raw = devReplyInput.value.trim();
     if (!raw) {
-      setDevReplyHint('Optional. Paste a kind 1 note1…, nevent1… or 64-char hex and press Enter.');
+      setDevReplyHint('Paste a kind 1 note ID.');
       return;
     }
     const ref = SidecarCore.parseEventRef(raw, deps.NT);
     if (!ref || ref.address || !ref.id) {
-      setDevReplyHint('Not a kind 1 note ID. Use note1…, nevent1… or 64 hex characters.', true);
+      setDevReplyHint('Use a note1…, nevent1… or 64-char hex ID.', true);
       return;
     }
     devReplyLoading = true;
@@ -2374,11 +2403,11 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         }
       });
       if (!ev) {
-        setDevReplyHint('No relay returned that note.', true);
+        setDevReplyHint('Note not found on relays.', true);
         return;
       }
       if (ev.kind !== 1) {
-        setDevReplyHint(`Only kind 1 notes are supported here (loaded kind ${ev.kind}).`, true);
+        setDevReplyHint(`Kind ${ev.kind} not supported — kind 1 only.`, true);
         return;
       }
       replyTo = {
@@ -2482,17 +2511,34 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     }
 
     const wrap = document.createElement('div');
-    wrap.className = 'mono-dev-reply';
+    wrap.className = 'mono-dev-reply' + (devReplyExpanded ? ' is-open' : '');
 
-    const head = document.createElement('div');
-    head.className = 'mono-dev-reply-head';
-    const label = document.createElement('label');
-    label.htmlFor = 'mono-dev-reply-input';
-    label.textContent = 'Reply to';
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'mono-dev-reply-toggle';
+    toggleBtn.setAttribute('data-mono', 'dev-reply-toggle');
+    toggleBtn.setAttribute('aria-expanded', String(devReplyExpanded));
+    toggleBtn.setAttribute('aria-controls', 'mono-dev-reply-body');
+
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'mono-dev-reply-title';
+    const chev = document.createElement('span');
+    chev.className = 'mono-dev-reply-chev';
+    chev.setAttribute('aria-hidden', 'true');
+    chev.appendChild(ph(CaretDownIcon, 13, 'bold'));
+    const labelText = document.createElement('span');
+    labelText.textContent = 'Reply to';
+    titleSpan.append(chev, labelText);
+
     const pill = document.createElement('span');
     pill.className = 'mono-dev-pill';
     pill.textContent = 'Dev · Kind 1';
-    head.append(label, pill);
+    toggleBtn.append(titleSpan, pill);
+
+    const body = document.createElement('div');
+    body.id = 'mono-dev-reply-body';
+    body.className = 'mono-dev-reply-body';
+    body.hidden = !devReplyExpanded;
 
     const row = document.createElement('div');
     row.className = 'mono-dev-reply-row';
@@ -2500,7 +2546,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     input.type = 'text';
     input.id = 'mono-dev-reply-input';
     input.className = 'mono-dev-reply-input';
-    input.placeholder = 'note1…, nevent1… or 64-char hex (optional)';
+    input.placeholder = 'note1…, nevent1… or hex';
+    input.setAttribute('aria-label', 'Reply-to kind 1 note ID');
     input.autocomplete = 'off';
     input.spellcheck = false;
 
@@ -2512,11 +2559,20 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
 
     const hint = document.createElement('p');
     hint.className = 'mono-dev-reply-hint';
-    hint.textContent = 'Optional. Paste a kind 1 note1…, nevent1… or 64-char hex and press Enter.';
+    hint.textContent = 'Paste a kind 1 note ID.';
 
     devReplyInput = input;
     devReplyBtn = btn;
     devReplyHintEl = hint;
+
+    toggleBtn.addEventListener('click', () => {
+      devReplyExpanded = !devReplyExpanded;
+      wrap.classList.toggle('is-open', devReplyExpanded);
+      toggleBtn.setAttribute('aria-expanded', String(devReplyExpanded));
+      body.hidden = !devReplyExpanded;
+      if (devReplyExpanded) input.focus();
+      syncDockState();
+    });
 
     btn.addEventListener('click', () => void loadDevReply());
     input.addEventListener('keydown', (e) => {
@@ -2534,12 +2590,13 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     });
     input.addEventListener('input', () => {
       if (!input.value.trim()) {
-        setDevReplyHint('Optional. Paste a kind 1 note1…, nevent1… or 64-char hex and press Enter.');
+        setDevReplyHint('Paste a kind 1 note ID.');
         errEl.textContent = '';
       }
     });
 
-    wrap.append(head, row, hint);
+    body.append(row, hint);
+    wrap.append(toggleBtn, body);
     replySlot.appendChild(wrap);
   }
 
@@ -2548,7 +2605,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       return 'Recipes and Reads go out through Review — that lands with the longform port.';
     if (currentTab === 'polls' && pollDraft && !SidecarCore.pollDraftIsPostable(pollDraft))
       return 'A poll needs its question and two filled options.';
-    if (currentTab === 'notes' && devReplyInput && devReplyInput.isConnected && devReplyInput.value.trim() && !replyTo)
+    if (currentTab === 'notes' && devReplyExpanded && devReplyInput && devReplyInput.isConnected && devReplyInput.value.trim() && !replyTo)
       return 'Load the reply-to note first (press Enter or click Load), or clear the field.';
     return null;
   }
