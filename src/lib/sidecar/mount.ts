@@ -931,6 +931,15 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       margin: 2px -20px -20px;
       padding: 10px 20px 20px;
     }
+    /* Keep Memeify's output size readout crisp and neutral instead of red/orange
+       (in zapcooking-theme.css --amber maps to brand orange-red, which is low
+       contrast on dark surfaces when .is-larger is active). */
+    :scope.meme-overlay .meme-size-summary,
+    :scope.meme-overlay .meme-size-summary.is-smaller,
+    :scope.meme-overlay .meme-size-summary.is-larger {
+      color: var(--text);
+      border-color: var(--border);
+    }
     :scope.meme-overlay .meme-adjust-tools {
       display: flex;
       flex-direction: column;
