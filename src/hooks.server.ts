@@ -1,5 +1,6 @@
 import type { Handle, HandleServerError } from '@sveltejs/kit';
 import { env } from '$env/dynamic/private';
+import { env as publicEnv } from '$env/dynamic/public';
 import { trimLinkHeader } from '$lib/linkHeader';
 import {
   matchRecipeOgRoute,
@@ -185,6 +186,16 @@ async function resolveOgMeta(
 }
 
 export const handle: Handle = async ({ event, resolve }) => {
+  if (
+    publicEnv.PUBLIC_MONOCOMPOSER_ROOT === '1' &&
+    (event.url.pathname === '/monocomposer' || event.url.pathname === '/monocomposer/')
+  ) {
+    return new Response(null, {
+      status: 308,
+      headers: { Location: `/${event.url.search}` }
+    });
+  }
+
   // Open Graph tags are injected into the REAL page for EVERY visitor, not
   // into a separate document for user-agents we recognize.
   //

@@ -25,9 +25,20 @@
 import styles from '$lib/vendor/sidecar/sidecar-styles.css?raw';
 import theme from '$lib/vendor/sidecar/zapcooking-theme.css?raw';
 import memeFonts from '$lib/vendor/sidecar/meme-fonts.css?raw';
-import { getCurrentRelays } from '$lib/nostr';
+import { NDKEvent } from '@nostr-dev-kit/ndk';
+import { getCurrentRelays, ndk } from '$lib/nostr';
+import { getOutboxRelays, getOutboxRelaysMany } from '$lib/relayListCache';
 import { get } from 'svelte/store';
 import { timerSettings, loadTimerSettings, saveTimerSettings } from '$lib/timerSettings';
+import {
+  formatScheduleTime,
+  fromLocalInputValue,
+  pickerBounds,
+  pickedTimeProblem,
+  submitTimeProblem,
+  toLocalInputValue
+} from '$lib/composerSchedule';
+import { scheduleErrorCopy, scheduleEvent, signForSchedule } from '$lib/scheduleClient';
 // Host services first (they set window.SidecarI18n and window.NostrTools),
 // then the core — the same order compose.html loads them in. The core is a
 // dynamic, client-only import: it reads window at its top level, and the
@@ -67,7 +78,6 @@ import NewspaperIcon from 'phosphor-svelte/lib/Newspaper';
 import ImageIcon from 'phosphor-svelte/lib/Image';
 import GifIcon from 'phosphor-svelte/lib/Gif';
 import SmileyIcon from 'phosphor-svelte/lib/Smiley';
-import HammerIcon from 'phosphor-svelte/lib/Hammer';
 import GlobeIcon from 'phosphor-svelte/lib/Globe';
 import ClockIcon from 'phosphor-svelte/lib/Clock';
 import CalendarBlankIcon from 'phosphor-svelte/lib/CalendarBlank';
@@ -82,6 +92,12 @@ import ArrowRightIcon from 'phosphor-svelte/lib/ArrowRight';
 import XCircleIcon from 'phosphor-svelte/lib/XCircle';
 import CheckIcon from 'phosphor-svelte/lib/Check';
 import XIcon from 'phosphor-svelte/lib/X';
+import CaretDownIcon from 'phosphor-svelte/lib/CaretDown';
+import CaretRightIcon from 'phosphor-svelte/lib/CaretRight';
+import DotsThreeIcon from 'phosphor-svelte/lib/DotsThree';
+import EyeSlashIcon from 'phosphor-svelte/lib/EyeSlash';
+import ShieldIcon from 'phosphor-svelte/lib/Shield';
+import ClipboardIcon from 'phosphor-svelte/lib/Clipboard';
 import PlusIcon from 'phosphor-svelte/lib/Plus';
 import TextBIcon from 'phosphor-svelte/lib/TextB';
 import TextItalicIcon from 'phosphor-svelte/lib/TextItalic';
@@ -185,6 +201,8 @@ interface MountOptions {
    * (Memeify) is open above it. */
   onModalSuspend?: (suspended: boolean) => void;
   onTabChange?: (tab: MonoTab) => void;
+  /** Dev-only optional reply-to field for kind-1 notes (matching Sidecar's test composer). */
+  devReplyTo?: boolean;
 }
 
 const RECIPE_CATEGORY_CHIPS = ['Turkey', 'Roast', 'Pie', 'Squash', 'Potato', 'Bread', 'Soup'];
@@ -216,6 +234,34 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       linkBareRefs(text: string, NT: unknown): string;
       proseWithQuotes(prose: string, media: unknown[]): string;
       noteBodyTags(prose: string, NT: unknown, threadTags: unknown[]): { p: string[][]; q: string[][]; t: string[][] };
+      parseEventRef(text: string, NT: unknown): {
+        id?: string;
+        author?: string;
+        relays?: string[];
+        address?: { kind: number; pubkey: string; identifier: string };
+      } | null;
+      fetchEventRef(
+        ref: unknown,
+        via: {
+          ownRelays: () => string[];
+          outboxOf: (pk: string) => Promise<string[]>;
+          get: (relays: string[], filter: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
+        }
+      ): Promise<{
+        id: string;
+        pubkey: string;
+        kind: number;
+        tags: string[][];
+        content: string;
+        created_at: number;
+      } | null>;
+      replyTags(
+        target: Record<string, unknown>,
+        selfPubkey: string,
+        hints?: Record<string, string>
+      ): { kind: number; tags: string[][] };
+      replyHintAuthors(target: Record<string, unknown>): string[];
+      makeMediaExpandable(box: HTMLElement, body: HTMLElement): void;
       composeNoteContent: (text: string, media: unknown[]) => string;
       previewNoteContent: (text: string, media: unknown[]) => string;
       // On the core itself, not the installed controller: it takes its pool
@@ -306,7 +352,177 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     .mono-ico { display: inline-flex; align-items: center; justify-content: center; line-height: 0; }
     .mono-icon-btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; color: var(--muted); }
     .mono-icon-btn:not(:disabled):hover, .mono-icon-btn.on { color: var(--orange); }
-    .mono-seg { flex: 1 1 0; padding: 9px 6px; }
+    .compose-actions { display: flex; align-items: center; gap: 6px; }
+    .mono-seg { flex: 0 0 42px; width: 42px; height: 38px; padding: 0; border-radius: 10px; }
+    .mono-more-btn { margin-inline-start: auto; position: relative; }
+    .mono-more-dot {
+      position: absolute; top: 6px; right: 6px; width: 6px; height: 6px;
+      border-radius: 9999px; background: var(--orange); pointer-events: none;
+    }
+    .mono-more-dot[hidden] { display: none; }
+    .mono-opt-chips {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+      margin: 2px 0 6px;
+    }
+    .mono-opt-chips:empty, .mono-opt-chips[hidden] { display: none; }
+    .mono-opt-chip {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 6px 3px 9px; border-radius: 9999px;
+      border: 1px solid color-mix(in srgb, var(--orange) 42%, var(--border));
+      background: color-mix(in srgb, var(--orange) 11%, transparent);
+      color: var(--text); font-size: 11.5px; font-weight: 600; line-height: 1.2;
+    }
+    .mono-opt-chip-open {
+      appearance: none; border: none; background: transparent; color: inherit;
+      font: inherit; padding: 0; display: inline-flex; align-items: center; gap: 5px;
+      cursor: pointer;
+    }
+    .mono-opt-chip-open .mono-ico { color: var(--orange); }
+    .mono-opt-chip-x {
+      appearance: none; border: none; background: transparent; color: var(--muted);
+      width: 18px; height: 18px; padding: 0; border-radius: 9999px;
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: background-color 0.15s, color 0.15s;
+    }
+    .mono-opt-chip-x:hover { background: var(--hover-soft, rgba(255,255,255,0.1)); color: var(--text); }
+    /* More options menu: anchored popover on desktop, iOS-style bottom sheet on mobile. */
+    .mono-more-layer[hidden] { display: none; }
+    .mono-more-layer {
+      position: absolute; inset: 0; pointer-events: none; z-index: 40;
+    }
+    .mono-more-sheet {
+      pointer-events: auto;
+      position: absolute; right: var(--mono-sheet-pad-x, 24px); bottom: 120px;
+      width: min(352px, calc(100% - 24px));
+      background: var(--bg-2, #191a1c);
+      border: 1px solid var(--border-strong, var(--border, #333));
+      border-radius: 16px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+      color: var(--text); box-sizing: border-box; overflow: hidden;
+    }
+    .mono-more-grabber { display: none; }
+    .mono-more-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 13px 16px 11px;
+    }
+    .mono-more-head-left { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+    .mono-more-title { font-size: 15px; font-weight: 700; color: var(--text); margin: 0; }
+    .mono-more-icon-btn {
+      appearance: none; width: 28px; height: 28px; padding: 0; border: none; border-radius: 9999px;
+      background: transparent; color: var(--muted, #999);
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: background-color 0.15s, color 0.15s;
+    }
+    .mono-more-icon-btn:hover { background: var(--hover-soft, rgba(255,255,255,0.08)); color: var(--text); }
+    .mono-more-list { display: flex; flex-direction: column; }
+    .mono-more-row {
+      display: flex; flex-direction: column;
+      border-top: 1px solid var(--border);
+    }
+    .mono-more-row-main {
+      appearance: none; width: 100%; border: none; background: transparent;
+      display: flex; align-items: center; gap: 13px;
+      padding: 13px 16px; color: var(--text); font: inherit; text-align: left;
+      cursor: pointer; transition: background-color 0.14s;
+    }
+    .mono-more-row-main:hover:not(:disabled) { background: var(--hover-soft, rgba(255,255,255,0.04)); }
+    .mono-more-row-main:disabled { opacity: 0.48; cursor: not-allowed; }
+    .mono-more-row-ico {
+      flex: 0 0 22px; display: inline-flex; align-items: center; justify-content: center;
+      color: var(--muted, #999);
+    }
+    .mono-more-row.is-on .mono-more-row-ico { color: var(--orange); }
+    .mono-more-row-copy { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .mono-more-row-label { font-size: 14.5px; font-weight: 500; color: var(--text); line-height: 1.25; }
+    .mono-more-row-sub { font-size: 12px; color: var(--muted, #999); line-height: 1.3; }
+    .mono-more-row-sub.is-accent { color: var(--orange); font-weight: 600; }
+    .mono-more-row-end {
+      flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+      color: var(--muted, #999);
+    }
+    /* iOS-style pill toggle switch */
+    .mono-switch {
+      position: relative; width: 46px; height: 26px; border-radius: 9999px;
+      background: color-mix(in srgb, var(--muted, #888) 38%, transparent);
+      transition: background-color 0.18s ease; flex-shrink: 0;
+    }
+    .mono-switch::after {
+      content: ''; position: absolute; top: 2px; left: 2px;
+      width: 22px; height: 22px; border-radius: 9999px;
+      background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+      transition: transform 0.18s ease;
+    }
+    .mono-switch.is-on { background: var(--orange, #ec4700); }
+    .mono-switch.is-on::after { transform: translateX(20px); }
+    .mono-more-subrow {
+      display: flex; align-items: center; gap: 6px;
+      padding: 0 16px 12px 51px;
+    }
+    .mono-more-pill {
+      flex: 1; appearance: none; border: 1px solid var(--border);
+      background: var(--velvet-2, rgba(255,255,255,0.04));
+      color: var(--muted, #999); border-radius: 8px;
+      padding: 5px 8px; font: inherit; font-size: 12px; font-weight: 600;
+      cursor: pointer; transition: border-color 0.14s, color 0.14s, background-color 0.14s;
+    }
+    .mono-more-pill:hover { color: var(--text); border-color: var(--border-strong, var(--border)); }
+    .mono-more-pill.on {
+      border-color: var(--orange); color: var(--orange);
+      background: color-mix(in srgb, var(--orange) 12%, transparent);
+    }
+    /* Schedule sub-view inside the More options sheet */
+    .mono-sched-body {
+      border-top: 1px solid var(--border);
+      padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .mono-sched-label { font-size: 12px; font-weight: 600; color: var(--muted, #999); }
+    .mono-sched-input {
+      width: 100%; box-sizing: border-box; height: 40px; padding: 0 12px;
+      border-radius: 10px; border: 1px solid var(--border);
+      background: var(--bg, var(--velvet-1)); color: var(--text);
+      font: inherit; font-size: 14px;
+    }
+    .mono-sched-input:focus { outline: none; border-color: var(--orange); }
+    .mono-sched-presets { display: flex; gap: 6px; }
+    .mono-sched-hint { margin: 0; font-size: 12px; color: var(--muted, #999); line-height: 1.35; }
+    .mono-sched-hint.is-err { color: var(--red, #ef4444); }
+    .mono-sched-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 2px; }
+    .mono-sched-clear {
+      appearance: none; border: 1px solid var(--border); background: transparent;
+      color: var(--muted, #999); border-radius: 9999px; padding: 7px 14px;
+      font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .mono-sched-clear:hover { color: var(--text); border-color: var(--border-strong, var(--border)); }
+    .mono-sched-done {
+      appearance: none; border: none; background: var(--orange, #ec4700); color: #fff;
+      border-radius: 9999px; padding: 7px 18px;
+      font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .mono-sched-done:hover { opacity: 0.92; }
+    @media (max-width: 640px) {
+      .mono-more-layer {
+        position: fixed; inset: 0; z-index: 80; pointer-events: auto;
+        background: rgba(0, 0, 0, 0.56);
+        display: flex; align-items: flex-end; justify-content: center;
+      }
+      .mono-more-sheet {
+        position: relative; right: auto !important; left: auto !important; bottom: auto !important;
+        width: 100%; max-width: 540px;
+        border-radius: 22px 22px 0 0; border-bottom: none;
+        padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+        box-shadow: 0 -12px 36px rgba(0, 0, 0, 0.5);
+        animation: mono-sheet-up 0.18s cubic-bezier(0.2, 0.9, 0.3, 1);
+      }
+      .mono-more-grabber {
+        display: block; width: 38px; height: 4px; border-radius: 9999px;
+        background: color-mix(in srgb, var(--muted, #888) 45%, transparent);
+        margin: 9px auto 2px;
+      }
+      @keyframes mono-sheet-up {
+        from { transform: translateY(28px); opacity: 0.7; }
+        to { transform: none; opacity: 1; }
+      }
+    }
     .gif-picker, .emoji-picker { scroll-margin-bottom: calc(96px + var(--mono-pad-b, 2rem)); }
     /* The poll's "some clients cannot show polls" line: a footnote, not a
        warning box. */
@@ -331,9 +547,9 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     /* An upload in progress stripes the Media button (Sidecar's
        .compose-add.is-uploading); each file holds its place in the strip
        as its own picture, grayed, with the word over it. */
-    .mono-seg.is-uploading, .mono-thumb-uploading { position: relative; overflow: hidden; cursor: progress; }
-    .mono-seg.is-uploading:disabled { opacity: 1; }
-    .mono-seg.is-uploading::after {
+    .mono-seg.is-uploading, .mono-lf-drop.is-uploading, .mono-lf-tool.is-uploading, .mono-thumb-uploading { position: relative; overflow: hidden; cursor: progress; }
+    .mono-seg.is-uploading:disabled, .mono-lf-drop.is-uploading:disabled, .mono-lf-tool.is-uploading:disabled { opacity: 1; }
+    .mono-seg.is-uploading::after, .mono-lf-drop.is-uploading::after, .mono-lf-tool.is-uploading::after {
       content: ''; position: absolute; inset: 0; pointer-events: none;
       background: repeating-linear-gradient(-45deg, rgba(var(--accent-rgb), 0.24) 0 8px, transparent 8px 16px);
       background-size: 22.63px 22.63px;
@@ -422,6 +638,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     .compose-thumb-alt.is-open { outline: 2px solid var(--lav); outline-offset: 1px; }
     @media (prefers-reduced-motion: reduce) {
       .mono-seg.is-uploading::after,
+      .mono-lf-drop.is-uploading::after,
+      .mono-lf-tool.is-uploading::after,
       .mono-dock-tile.is-new { animation: none; }
     }
     /* Button tabs: the kind row is Sidecar's segmented switch at full
@@ -447,17 +665,55 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     /* Write / Preview: underline tabs, Sidecar's own .compose-tabs. */
     .mono-subrow { display: flex; align-items: flex-end; gap: 10px; border-bottom: 1px solid var(--border); }
     .mono-subrow .compose-tabs { border-bottom: none; margin: 0 0 -1px; }
-    .mono-timer-pop { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
-      border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); font-size: 13px; }
-    .mono-timer-pop[hidden] { display: none; }
-    .mono-timer-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; cursor: pointer; }
-    .mono-timer-row input { accent-color: var(--orange); width: 16px; height: 16px; }
-    .mono-timer-secs { display: flex; gap: 6px; }
-    .mono-timer-secs .tool-btn { flex: 1; }
-    .mono-timer-secs .tool-btn.on { border-color: var(--orange); color: var(--orange); }
-    /* The footer and the old composer's wide Post bar: Post fills the row;
-       while the send countdown runs, the bar fills left to right and a
-       red round Cancel button (an X in a circle) sits beside it. */
+    .mono-relay-pop {
+      position: absolute; z-index: 30;
+      min-width: 220px; max-width: min(320px, calc(100% - 24px));
+      background: var(--bg-2, #191a1c);
+      border: 1px solid var(--border-strong, var(--border, #333));
+      border-radius: 12px; padding: 10px 12px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+      color: var(--text); box-sizing: border-box;
+    }
+    .mono-relay-pop[hidden] { display: none; }
+    .mono-relay-pop::before,
+    .mono-relay-pop::after {
+      content: ''; position: absolute; left: var(--caret-x, 50%);
+      transform: translateX(-50%); width: 0; height: 0; pointer-events: none;
+    }
+    .mono-relay-pop::before {
+      bottom: -7px;
+      border-left: 7px solid transparent; border-right: 7px solid transparent;
+      border-top: 7px solid var(--border-strong, var(--border, #333));
+    }
+    .mono-relay-pop::after {
+      bottom: -6px;
+      border-left: 6px solid transparent; border-right: 6px solid transparent;
+      border-top: 6px solid var(--bg-2, #191a1c);
+    }
+    .mono-relay-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      margin-bottom: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border);
+    }
+    .mono-relay-title { font-size: 12px; font-weight: 600; color: var(--muted, #999); }
+    .mono-relay-close {
+      width: 26px; height: 26px; padding: 0; border: none; border-radius: 9999px;
+      background: transparent; color: var(--muted, #999);
+      display: inline-flex; align-items: center; justify-content: center;
+      cursor: pointer; transition: background-color 0.15s, color 0.15s;
+    }
+    .mono-relay-close:hover { background: var(--hover-soft, rgba(255, 255, 255, 0.08)); color: var(--text); }
+    .mono-relay-list {
+      display: flex; flex-direction: column; gap: 2px;
+      max-height: 220px; overflow-y: auto;
+    }
+    .mono-relay-item {
+      display: flex; gap: 8px; align-items: center;
+      font-size: 12.5px; padding: 4px 2px; cursor: pointer; word-break: break-all;
+    }
+    .mono-relay-empty { font-size: 12px; color: var(--muted, #999); padding: 4px 2px; }
+    /* The footer and the old composer's wide Post bar: Cancel sits beside Post;
+       while the send countdown runs, the bar fills left to right and Cancel
+       turns red to stop the send. */
     .mono-foot { display: flex; flex-direction: column; gap: 8px; }
     .mono-foot .error { margin: 0; }
     .mono-foot .error:empty { display: none; }
@@ -483,14 +739,41 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       from { transform: scale(0.6); opacity: 0; }
       to { transform: none; opacity: 1; }
     }
-    .mono-dock-count {
-      display: none; flex-shrink: 0; font-size: 12px; color: var(--muted, #999);
-      font-variant-numeric: tabular-nums; white-space: nowrap;
+    .mono-dock-tools {
+      display: none;
+      flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border-radius: 9999px;
+      border: 1px solid var(--border);
+      align-items: center; justify-content: center;
+      background: var(--velvet-2, rgba(255, 255, 255, 0.06));
+      color: var(--muted, var(--text)); font: inherit;
+      cursor: pointer;
+      transition: background-color 0.15s, border-color 0.15s, color 0.15s;
     }
-    .mono-foot.is-docked .mono-dock-count:not(:empty) { display: inline; }
-    .mono-cancel { flex-shrink: 0; width: 44px; height: 44px; padding: 0; border-radius: 50%; border: none;
-      display: inline-grid; place-items: center; background: #e53935; color: #fff; cursor: pointer;
-      margin-right: 4px; }
+    .mono-dock-tools:hover {
+      border-color: var(--border-strong, var(--border));
+      color: var(--text);
+    }
+    .mono-foot.is-docked .mono-dock-tools { display: inline-flex; }
+    .mono-cancel {
+      flex: 0 0 44px; width: 44px; height: 44px; padding: 0; border-radius: 9999px;
+      border: 1px solid var(--border);
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--velvet-2, rgba(255, 255, 255, 0.06));
+      color: var(--text); font: inherit;
+      cursor: pointer;
+      transition: background-color 0.15s, border-color 0.15s, color 0.15s, opacity 0.15s;
+    }
+    .mono-cancel:hover:not(:disabled) {
+      border-color: var(--border-strong, var(--border));
+      opacity: 0.9;
+    }
+    .mono-cancel:disabled { opacity: 0.45; cursor: not-allowed; }
+    .mono-cancel.mono-cancel--countdown {
+      background: #e53935; border-color: #e53935; color: #fff;
+    }
+    .mono-cancel.mono-cancel--countdown:hover:not(:disabled) {
+      background: #d32f2f; border-color: #d32f2f; opacity: 1;
+    }
     .mono-cancel[hidden] { display: none; }
     .mono-post { flex: 1 0 110px; position: relative; overflow: hidden; border: none; border-radius: 9999px;
       display: inline-grid; place-items: center; min-height: 44px; padding: 0;
@@ -530,9 +813,9 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     /* Saved drafts: Sidecar's list — a row is the draft (opens it), with a
        trash icon beside it; the time and the relay state on one line. */
     .mono-drafts-pane { display: flex; flex-direction: column; gap: 8px; }
-    /* While the list is open it is the sheet: everything below the tabs that
-       belongs to writing steps aside, untouched. */
-    .compose-sheet.mono-drafts-open > :not(.compose-head):not(.mono-kinds):not(.compose-drafts-pane) { display: none !important; }
+    /* While the list is open it is the sheet: everything below the header that
+       belongs to writing (including the post type selector) steps aside, untouched. */
+    .compose-sheet.mono-drafts-open > :not(.compose-head):not(.compose-drafts-pane) { display: none !important; }
     .mono-drafts-back { width: 100%; justify-content: center; margin-top: 4px; color: var(--text); }
     .mono-drafts-head { display: flex; align-items: center; gap: 8px; }
     .mono-drafts-title { flex: 1; font-weight: 600; font-size: 14px; }
@@ -648,6 +931,15 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       margin: 2px -20px -20px;
       padding: 10px 20px 20px;
     }
+    /* Keep Memeify's output size readout crisp and neutral instead of red/orange
+       (in zapcooking-theme.css --amber maps to brand orange-red, which is low
+       contrast on dark surfaces when .is-larger is active). */
+    :scope.meme-overlay .meme-size-summary,
+    :scope.meme-overlay .meme-size-summary.is-smaller,
+    :scope.meme-overlay .meme-size-summary.is-larger {
+      color: var(--text);
+      border-color: var(--border);
+    }
     :scope.meme-overlay .meme-adjust-tools {
       display: flex;
       flex-direction: column;
@@ -736,6 +1028,352 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         padding: 10px 14px 14px;
       }
     }
+    /* Dev-only optional reply-to field for kind-1 notes (matches Sidecar's test composer). */
+    .mono-dev-reply {
+      display: flex;
+      flex-direction: column;
+      margin: 0 0 10px;
+      border-radius: 10px;
+      background: var(--velvet-2, rgba(255, 255, 255, 0.03));
+      border: 1px dashed var(--border);
+      overflow: hidden;
+    }
+    .compose-sheet.mono-previewing .mono-dev-reply { display: none; }
+    .mono-dev-reply-toggle {
+      appearance: none;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 10px;
+      border: none;
+      background: transparent;
+      color: var(--ink-2, var(--muted));
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+      transition: color 0.15s, background-color 0.15s;
+    }
+    .mono-dev-reply-toggle:hover {
+      color: var(--ink);
+      background: var(--hover-soft, rgba(255, 255, 255, 0.04));
+    }
+    .mono-dev-reply-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .mono-dev-reply-chev {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 0.16s ease;
+      transform: rotate(-90deg);
+    }
+    .mono-dev-reply.is-open .mono-dev-reply-chev {
+      transform: rotate(0deg);
+    }
+    .mono-dev-reply-body {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 0 10px 10px;
+    }
+    .mono-dev-reply-body[hidden] { display: none; }
+    .mono-dev-pill {
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      color: var(--accent);
+      border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+      background: color-mix(in srgb, var(--accent) 10%, transparent);
+      border-radius: 999px;
+      padding: 1px 7px;
+      white-space: nowrap;
+    }
+    .mono-dev-reply-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .mono-dev-reply-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg, var(--velvet-1));
+      color: var(--ink);
+      font: inherit;
+      font-size: 12.5px;
+    }
+    .mono-dev-reply-input:focus {
+      outline: none;
+      border-color: var(--accent);
+    }
+    .mono-dev-reply-btn {
+      flex: none;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--velvet-2, transparent);
+      color: var(--ink);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .mono-dev-reply-btn:hover:not(:disabled) {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .mono-dev-reply-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .mono-dev-reply-hint {
+      margin: 0;
+      font-size: 11.5px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+    .mono-dev-reply-hint.is-err { color: var(--red, #ef4444); }
+    .mono-reply-target {
+      margin: 0 0 12px;
+    }
+    .mono-reply-target .reply-target-label {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .mono-reply-clear {
+      margin-inline-start: auto;
+      appearance: none;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .mono-reply-clear:hover {
+      color: var(--ink);
+      border-color: var(--ink-2, var(--muted));
+    }
+    /* Recipes & Reads: boxed title input (smaller display font so the box outline reads clearly)
+       and interactive cover photo/image media picker. */
+    .mono-lf-title {
+      width: 100%;
+      box-sizing: border-box;
+      background: var(--bg-2, #191a1c);
+      border: 1px solid var(--border, #333);
+      border-radius: 10px;
+      color: var(--text, #fff);
+      font-family: var(--font-display, Georgia, serif);
+      font-size: 22px;
+      font-weight: 700;
+      line-height: 1.3;
+      padding: 10px 14px;
+      margin: 4px 0 12px;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .mono-lf-title::placeholder {
+      color: var(--muted, #888);
+      font-weight: 500;
+    }
+    .mono-lf-title:focus {
+      border-color: var(--accent, var(--orange, #f97316));
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #f97316) 22%, transparent);
+    }
+    .mono-lf-cover-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin: 6px 0 14px;
+    }
+    .mono-lf-drop {
+      appearance: none;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      box-sizing: border-box;
+      text-align: start;
+      padding: 14px 16px;
+      border: 1.5px dashed var(--border-strong, var(--border, #444));
+      border-radius: 12px;
+      background: var(--bg-2, rgba(255, 255, 255, 0.02));
+      color: var(--muted, #999);
+      font: inherit;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+    }
+    .mono-lf-drop:hover,
+    .mono-lf-drop.drop-target {
+      border-color: var(--accent, var(--orange, #f97316));
+      background: color-mix(in srgb, var(--accent, #f97316) 7%, var(--bg-2, transparent));
+      color: var(--text);
+    }
+    .mono-lf-drop[hidden] { display: none; }
+    .mono-lf-drop-ico {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      background: color-mix(in srgb, var(--accent, #f97316) 14%, transparent);
+      color: var(--accent, var(--orange, #f97316));
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .mono-lf-drop-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+    .mono-lf-drop-text strong {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text);
+    }
+    .mono-lf-drop-text span {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.35;
+    }
+    .mono-lf-cover {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1.91 / 1;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      background: var(--bg-2, #191a1c);
+    }
+    .mono-lf-cover[hidden] { display: none; }
+    .mono-lf-cover.drop-target {
+      outline: 2px dashed var(--accent, #f97316);
+      outline-offset: -2px;
+    }
+    .mono-lf-cover > img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .mono-lf-cover-chip {
+      position: absolute;
+      bottom: 10px;
+      inset-inline-start: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(12, 10, 14, 0.76);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      color: #fff;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .mono-lf-cover-actions {
+      position: absolute;
+      top: 10px;
+      inset-inline-end: 10px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .mono-lf-cover-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(12, 10, 14, 0.78);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      color: #fff;
+      font: inherit;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mono-lf-cover-btn:hover { background: rgba(12, 10, 14, 0.92); }
+    .mono-lf-cover-btn--icon { width: 30px; padding: 0; }
+    .mono-lf-disclose {
+      align-self: flex-start;
+      appearance: none;
+      background: none;
+      border: none;
+      padding: 2px 0;
+      color: var(--muted);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+    }
+    .mono-lf-disclose:hover { color: var(--text); }
+    .mono-lf-disclose[hidden] { display: none; }
+    .mono-lf-url-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .mono-lf-url-row[hidden] { display: none; }
+    .mono-lf-url-row input {
+      flex: 1 1 auto;
+      min-width: 0;
+      box-sizing: border-box;
+      background: var(--bg-2, #191a1c);
+      border: 1px solid var(--border, #333);
+      border-radius: 10px;
+      padding: 8px 11px;
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+    }
+    .mono-lf-url-add {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--bg-2);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 8px 12px;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .mono-lf-url-add:hover { border-color: var(--accent, #f97316); color: var(--accent, #f97316); }
+    .mono-lf-err {
+      font-size: 12px;
+      color: var(--red, #ef4444);
+      line-height: 1.35;
+    }
+    .mono-lf-err:empty { display: none; }
+    @media (max-width: 520px) {
+      .mono-lf-title {
+        font-size: 20px;
+        padding: 9px 12px;
+      }
+    }
   `;
   // Defaults (:root, now :scope) land on both .mono-root and .meme-overlay;
   // [data-theme="zapcooking"] on the page element and Memeify overlay
@@ -767,7 +1405,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
           </div>
           <span class="mono-saved compose-saved" role="status" aria-live="polite"></span>
           <button type="button" class="mono-drafts" data-mono="drafts" title="Saved drafts" aria-label="Saved drafts"></button>
-          ${opts.onClose ? '<button type="button" class="mono-close" data-mono="close" title="Close" aria-label="Close"></button>' : ''}
+          <button type="button" class="mono-close" data-mono="close" title="${opts.onClose ? 'Close' : 'Save draft and clear'}" aria-label="${opts.onClose ? 'Close' : 'Save draft and clear'}"></button>
         </header>
 
         <div class="compose-modes mono-kinds" role="tablist" data-mono="kinds"></div>
@@ -784,16 +1422,20 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         <div data-mono="slot"></div>
         <div class="compose-thumbs" data-mono="thumbs"></div>
 
+        <div class="mono-opt-chips" data-mono="opt-chips" hidden></div>
         <div class="compose-actions" data-mono="actions"></div>
-        <div data-mono="relay-popover" hidden></div>
+        <div class="mono-relay-pop" data-mono="relay-popover" role="dialog" aria-label="Post to relays" hidden></div>
+        <div class="mono-more-layer" data-mono="more-layer" hidden>
+          <div class="mono-more-sheet" data-mono="more-sheet" role="dialog" aria-label="More options"></div>
+        </div>
         <div class="mono-need" data-mono="need" hidden></div>
 
         <footer class="mono-foot" data-mono="foot">
           <p class="error" data-mono="err"></p>
           <div class="mono-action-row">
+            <button type="button" class="mono-dock-tools" data-mono="dock-tools" aria-label="Jump to tools and bottom" title="Jump to tools"></button>
             <div class="mono-dock-strip" data-mono="dock-strip" aria-hidden="true"></div>
-            <span class="mono-dock-count" data-mono="dock-count" aria-hidden="true"></span>
-            <button type="button" class="mono-cancel" data-mono="cancel" aria-label="Cancel" title="Cancel" hidden></button>
+            <button type="button" class="mono-cancel" data-mono="cancel" aria-label="Cancel" title="${opts.onClose ? 'Save draft and close' : 'Save draft and clear'}"></button>
             <button type="button" class="mono-post" data-mono="post" disabled>
               <span class="mono-post-fill" aria-hidden="true"></span>
               <span class="mono-post-label" data-mono="post-label">Post</span>
@@ -811,12 +1453,13 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   const errEl = el<HTMLParagraphElement>('err');
   const footEl = el<HTMLElement>('foot');
   const footSentinelEl = el<HTMLElement>('foot-sentinel');
+  const dockToolsBtn = el<HTMLButtonElement>('dock-tools');
   const dockStripEl = el<HTMLElement>('dock-strip');
-  const dockCountEl = el<HTMLElement>('dock-count');
   const postBtn = el<HTMLButtonElement>('post');
   const savedEl = page.querySelector('.compose-saved') as HTMLElement;
   const cancelBtn = el<HTMLButtonElement>('cancel');
-  cancelBtn.append(ph(XIcon, 20, 'bold'));
+  dockToolsBtn.appendChild(ph(CaretDownIcon, 18, 'bold'));
+  cancelBtn.appendChild(ph(XIcon, 18, 'bold'));
   const postLabel = el('post-label');
   const postLabelFill = el('post-label-fill');
   const RECENT_POSTS_KEY = 'zapcooking_recent_posts';
@@ -824,12 +1467,35 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   let repeatAsked: string | null = null;
   let repeatHoldUntil = 0;
   let repeatHoldTimer: ReturnType<typeof setTimeout> | null = null;
+  interface ReplyTargetEvent {
+    id: string;
+    pubkey: string;
+    kind: number;
+    tags: string[][];
+    content: string;
+    created_at?: number;
+  }
+  const replySlot = el<HTMLElement>('reply-slot');
+  let replyTo: ReplyTargetEvent | null = null;
+  let devReplyInput: HTMLInputElement | null = null;
+  let devReplyBtn: HTMLButtonElement | null = null;
+  let devReplyHintEl: HTMLParagraphElement | null = null;
+  let devReplyLoading = false;
+  let devReplyExpanded = false;
+  let isSensitive = false;
+  let scheduledAt: number | null = null;
+  let moreView: 'main' | 'schedule' = 'main';
+
   const postLabelText = () =>
     repeatAsked !== null
       ? 'Post it again?'
       : currentTab === 'recipes' || currentTab === 'reads'
         ? 'Review'
-        : 'Post';
+        : scheduledAt !== null
+          ? 'Schedule'
+          : currentTab === 'notes' && replyTo
+            ? 'Reply'
+            : 'Post';
   function clearRepeatAsked() {
     if (repeatAsked === null && !repeatHoldUntil) return;
     repeatAsked = null;
@@ -860,7 +1526,10 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     }
   }
   const thumbsEl = el('thumbs');
+  const optChipsEl = el('opt-chips');
   const relayPopover = el('relay-popover');
+  const moreLayer = el('more-layer');
+  const moreSheet = el('more-sheet');
   const actionsEl = el('actions');
   const needEl = el('need');
   const countEl = el('count');
@@ -938,10 +1607,10 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   }
 
   const recipeHasContent = () =>
-    !!(recipeForm.name.trim() || recipeForm.summary.trim() || recipeForm.ingredients.length ||
+    !!(recipeForm.name.trim() || recipeForm.cover || recipeForm.summary.trim() || recipeForm.ingredients.length ||
       recipeForm.directions.length || recipeForm.notes.trim());
   const articleHasContent = () =>
-    !!(articleForm.title.trim() || articleForm.body.trim() || articleForm.summary.trim());
+    !!(articleForm.title.trim() || articleForm.cover || articleForm.body.trim() || articleForm.summary.trim());
   const currentTabHasContent = () =>
     currentTab === 'recipes'
       ? recipeHasContent()
@@ -985,9 +1654,17 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     }
     const ok =
       currentTab === 'recipes'
-        ? writeLocal(RECIPE_DRAFT_KEY, recipeHasContent() ? recipeForm : null)
+        ? recipeHasContent()
+          ? writeLocal(RECIPE_DRAFT_KEY, recipeForm)
+          : tabDirty
+            ? writeLocal(RECIPE_DRAFT_KEY, null)
+            : true
         : currentTab === 'reads'
-          ? writeLocal(ARTICLE_DRAFT_KEY, articleHasContent() ? articleForm : null)
+          ? articleHasContent()
+            ? writeLocal(ARTICLE_DRAFT_KEY, articleForm)
+            : tabDirty
+              ? writeLocal(ARTICLE_DRAFT_KEY, null)
+              : true
           : saveEditor();
     if (ok) {
       // A green check, not the drafts folder: "saved" is a state, the folder
@@ -1339,6 +2016,13 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
           'device',
           `local:${l.tab}`,
           () => {
+            if (l.tab === 'recipes') {
+              const saved = readLocal<typeof recipeForm>(RECIPE_DRAFT_KEY);
+              if (saved) Object.assign(recipeForm, saved);
+            } else if (l.tab === 'reads') {
+              const saved = readLocal<typeof articleForm>(ARTICLE_DRAFT_KEY);
+              if (saved) Object.assign(articleForm, saved);
+            }
             setPane(l.tab);
             closeDraftsPane();
           },
@@ -1978,30 +2662,78 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   }
 
   // ── relays: the toggle in the bottom row ─────────────────────
+  function positionRelayPopover() {
+    if (relayPopover.hidden) return;
+    const sheetRect = sheetEl.getBoundingClientRect();
+    const btnRect = segs.relays.getBoundingClientRect();
+    const popWidth = relayPopover.offsetWidth || 240;
+    const bottom = Math.max(8, sheetRect.bottom - btnRect.top + 10);
+    const btnCenterX = btnRect.left - sheetRect.left + btnRect.width / 2;
+    const maxLeft = Math.max(12, sheetRect.width - popWidth - 12);
+    const left = Math.min(Math.max(12, btnCenterX - popWidth / 2), maxLeft);
+    const caretX = Math.min(Math.max(16, btnCenterX - left), Math.max(16, popWidth - 16));
+    relayPopover.style.bottom = `${Math.round(bottom)}px`;
+    relayPopover.style.left = `${Math.round(left)}px`;
+    relayPopover.style.right = 'auto';
+    relayPopover.style.setProperty('--caret-x', `${Math.round(caretX)}px`);
+  }
+
+  function closeRelayPopover(restoreFocus = false) {
+    if (relayPopover.hidden) return;
+    relayPopover.hidden = true;
+    segs.relays.classList.remove('on');
+    segs.relays.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) segs.relays.focus();
+  }
+
   function renderRelayPopover() {
-    relayPopover.innerHTML = '';
+    closeMoreOptions();
+    relayPopover.replaceChildren();
     relayPopover.hidden = false;
-    relayPopover.style.cssText =
-      'position:absolute;bottom:52px;right:12px;z-index:30;background:var(--bg-2,#191a1c);border:1px solid var(--border,#333);border-radius:10px;padding:10px 12px;max-width:280px';
-    const title = document.createElement('div');
+
+    const head = document.createElement('div');
+    head.className = 'mono-relay-head';
+    const title = document.createElement('span');
+    title.className = 'mono-relay-title';
     title.textContent = 'Post to';
-    title.style.cssText = 'font-size:12px;color:var(--muted,#999);margin-bottom:6px';
-    relayPopover.appendChild(title);
-    for (const url of allRelays) {
-      const label = document.createElement('label');
-      label.style.cssText =
-        'display:flex;gap:6px;align-items:center;font-size:12px;padding:2px 0;cursor:pointer';
-      const box = document.createElement('input');
-      box.type = 'checkbox';
-      box.checked = chosenRelays.has(url);
-      box.onchange = () => {
-        if (box.checked) chosenRelays.add(url);
-        else chosenRelays.delete(url);
-      };
-      label.appendChild(box);
-      label.appendChild(document.createTextNode(url));
-      relayPopover.appendChild(label);
+    const closeBtnEl = document.createElement('button');
+    closeBtnEl.type = 'button';
+    closeBtnEl.className = 'mono-relay-close';
+    closeBtnEl.title = 'Close';
+    closeBtnEl.setAttribute('aria-label', 'Close relay selector');
+    closeBtnEl.append(ph(XIcon, 14, 'bold'));
+    closeBtnEl.addEventListener('click', () => closeRelayPopover(true));
+    head.append(title, closeBtnEl);
+    relayPopover.appendChild(head);
+
+    const list = document.createElement('div');
+    list.className = 'mono-relay-list';
+    if (!allRelays.length) {
+      const empty = document.createElement('div');
+      empty.className = 'mono-relay-empty';
+      empty.textContent = 'No relays configured.';
+      list.appendChild(empty);
+    } else {
+      for (const url of allRelays) {
+        const label = document.createElement('label');
+        label.className = 'mono-relay-item';
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = chosenRelays.has(url);
+        box.onchange = () => {
+          if (box.checked) chosenRelays.add(url);
+          else chosenRelays.delete(url);
+        };
+        label.append(box, document.createTextNode(url));
+        list.appendChild(label);
+      }
     }
+    relayPopover.appendChild(list);
+
+    segs.relays.classList.add('on');
+    segs.relays.setAttribute('aria-expanded', 'true');
+    positionRelayPopover();
+    requestAnimationFrame(positionRelayPopover);
   }
 
   // ── publish: countdown bar → sign → relays ───────────────────
@@ -2034,11 +2766,254 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   let checkingPost = false;
   let pendingFingerprint = '';
 
+  function setDevReplyHint(msg: string, isErr = false) {
+    if (!devReplyHintEl) return;
+    devReplyHintEl.textContent = msg;
+    devReplyHintEl.classList.toggle('is-err', isErr);
+  }
+
+  function clearReplyTarget() {
+    replyTo = null;
+    errEl.textContent = '';
+    clearRepeatAsked();
+    paintReplySlot();
+    postLabel.textContent = postLabelText();
+    refreshPostState();
+  }
+
+  async function loadDevReply() {
+    if (devReplyLoading || posting || !devReplyInput) return;
+    const raw = devReplyInput.value.trim();
+    if (!raw) {
+      setDevReplyHint('Paste a kind 1 note ID.');
+      return;
+    }
+    const ref = SidecarCore.parseEventRef(raw, deps.NT);
+    if (!ref || ref.address || !ref.id) {
+      setDevReplyHint('Use a note1…, nevent1… or 64-char hex ID.', true);
+      return;
+    }
+    devReplyLoading = true;
+    if (devReplyBtn) devReplyBtn.disabled = true;
+    setDevReplyHint('Looking for the note…');
+    try {
+      const poolQuery = deps.poolQuerySync as (
+        relays: string[],
+        filter: Record<string, unknown>
+      ) => Promise<Record<string, unknown>[]>;
+      const ev = await SidecarCore.fetchEventRef(ref, {
+        ownRelays: () => getCurrentRelays(),
+        outboxOf: (pk) => getOutboxRelays(pk).catch(() => []),
+        get: async (relays, filter) => {
+          const evs = await poolQuery(relays, filter);
+          return evs[0] ?? null;
+        }
+      });
+      if (!ev) {
+        setDevReplyHint('Note not found on relays.', true);
+        return;
+      }
+      if (ev.kind !== 1) {
+        setDevReplyHint(`Kind ${ev.kind} not supported — kind 1 only.`, true);
+        return;
+      }
+      replyTo = {
+        id: ev.id,
+        pubkey: ev.pubkey,
+        kind: ev.kind,
+        tags: Array.isArray(ev.tags) ? ev.tags : [],
+        content: ev.content || '',
+        created_at: ev.created_at
+      };
+      errEl.textContent = '';
+      clearRepeatAsked();
+      paintReplySlot();
+      postLabel.textContent = postLabelText();
+      refreshPostState();
+      editorApi.focus();
+    } catch (e) {
+      setDevReplyHint(String((e as Error)?.message || 'Could not load that note.'), true);
+    } finally {
+      devReplyLoading = false;
+      if (devReplyBtn) devReplyBtn.disabled = false;
+    }
+  }
+
+  function paintReplySlot() {
+    if (!opts.devReplyTo || currentTab !== 'notes') {
+      replySlot.hidden = true;
+      replySlot.replaceChildren();
+      devReplyInput = null;
+      devReplyBtn = null;
+      devReplyHintEl = null;
+      return;
+    }
+    replySlot.hidden = false;
+    replySlot.replaceChildren();
+    devReplyInput = null;
+    devReplyBtn = null;
+    devReplyHintEl = null;
+
+    if (replyTo) {
+      const target = replyTo;
+      const card = document.createElement('div');
+      card.className = 'reply-target is-open mono-reply-target';
+
+      const labelRow = document.createElement('div');
+      labelRow.className = 'reply-target-label';
+      const labelText = document.createElement('span');
+      labelText.textContent = 'Replying to';
+      const kindBadge = document.createElement('span');
+      kindBadge.className = 'reply-target-kind';
+      kindBadge.textContent = 'Kind 1';
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'mono-reply-clear';
+      clearBtn.textContent = 'Clear';
+      clearBtn.setAttribute('aria-label', 'Clear reply target');
+      clearBtn.addEventListener('click', clearReplyTarget);
+      labelRow.append(labelText, kindBadge, clearBtn);
+
+      const who = document.createElement('div');
+      who.className = 'reply-target-who';
+      const av = document.createElement('span');
+      av.className = 'avatar reply-target-av';
+      const nameEl = document.createElement('span');
+      nameEl.className = 'reply-target-name';
+
+      const cached = (deps.cachedProfile as (pk: string) => { name?: string; picture?: string } | null)(target.pubkey);
+      const shortPk = target.pubkey ? `${target.pubkey.slice(0, 8)}…${target.pubkey.slice(-4)}` : 'Unknown';
+      applyAvatar(av, cached || undefined);
+      nameEl.textContent = cached?.name || shortPk;
+      who.append(av, nameEl);
+
+      const fetchProfile = deps.fetchPreviewProfile as (
+        pk: string
+      ) => Promise<{ name?: string; picture?: string } | null>;
+      if (target.pubkey && fetchProfile) {
+        void fetchProfile(target.pubkey)
+          .then((profile) => {
+            if (!who.isConnected || !profile) return;
+            applyAvatar(av, profile);
+            if (profile.name) nameEl.textContent = profile.name;
+          })
+          .catch(() => {});
+      }
+
+      const body = document.createElement('div');
+      body.className = 'reply-target-body';
+      const renderNoteText = (composer as unknown as {
+        renderNoteText?: (el: HTMLElement, text: string, cap?: number) => void;
+      }).renderNoteText;
+      if (typeof renderNoteText === 'function') {
+        renderNoteText(body, target.content || '', Infinity);
+      } else {
+        body.textContent = target.content || '';
+      }
+      SidecarCore.makeMediaExpandable(card, body);
+
+      card.append(labelRow, who, body);
+      replySlot.appendChild(card);
+      return;
+    }
+
+    const wrap = document.createElement('div');
+    wrap.className = 'mono-dev-reply' + (devReplyExpanded ? ' is-open' : '');
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'mono-dev-reply-toggle';
+    toggleBtn.setAttribute('data-mono', 'dev-reply-toggle');
+    toggleBtn.setAttribute('aria-expanded', String(devReplyExpanded));
+    toggleBtn.setAttribute('aria-controls', 'mono-dev-reply-body');
+
+    const titleSpan = document.createElement('span');
+    titleSpan.className = 'mono-dev-reply-title';
+    const chev = document.createElement('span');
+    chev.className = 'mono-dev-reply-chev';
+    chev.setAttribute('aria-hidden', 'true');
+    chev.appendChild(ph(CaretDownIcon, 13, 'bold'));
+    const labelText = document.createElement('span');
+    labelText.textContent = 'Reply to';
+    titleSpan.append(chev, labelText);
+
+    const pill = document.createElement('span');
+    pill.className = 'mono-dev-pill';
+    pill.textContent = 'Dev · Kind 1';
+    toggleBtn.append(titleSpan, pill);
+
+    const body = document.createElement('div');
+    body.id = 'mono-dev-reply-body';
+    body.className = 'mono-dev-reply-body';
+    body.hidden = !devReplyExpanded;
+
+    const row = document.createElement('div');
+    row.className = 'mono-dev-reply-row';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'mono-dev-reply-input';
+    input.className = 'mono-dev-reply-input';
+    input.placeholder = 'note1…, nevent1… or hex';
+    input.setAttribute('aria-label', 'Reply-to kind 1 note ID');
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'mono-dev-reply-btn';
+    btn.textContent = 'Load';
+    row.append(input, btn);
+
+    const hint = document.createElement('p');
+    hint.className = 'mono-dev-reply-hint';
+    hint.textContent = 'Paste a kind 1 note ID.';
+
+    devReplyInput = input;
+    devReplyBtn = btn;
+    devReplyHintEl = hint;
+
+    toggleBtn.addEventListener('click', () => {
+      devReplyExpanded = !devReplyExpanded;
+      wrap.classList.toggle('is-open', devReplyExpanded);
+      toggleBtn.setAttribute('aria-expanded', String(devReplyExpanded));
+      body.hidden = !devReplyExpanded;
+      if (devReplyExpanded) input.focus();
+      syncDockState();
+    });
+
+    btn.addEventListener('click', () => void loadDevReply());
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        void loadDevReply();
+      }
+    });
+    input.addEventListener('paste', () => {
+      setTimeout(() => {
+        if (devReplyInput && SidecarCore.parseEventRef(devReplyInput.value, deps.NT)) {
+          void loadDevReply();
+        }
+      }, 0);
+    });
+    input.addEventListener('input', () => {
+      if (!input.value.trim()) {
+        setDevReplyHint('Paste a kind 1 note ID.');
+        errEl.textContent = '';
+      }
+    });
+
+    body.append(row, hint);
+    wrap.append(toggleBtn, body);
+    replySlot.appendChild(wrap);
+  }
+
   function postValidation(): string | null {
     if (currentTab !== 'notes' && currentTab !== 'polls')
       return 'Recipes and Reads go out through Review — that lands with the longform port.';
     if (currentTab === 'polls' && pollDraft && !SidecarCore.pollDraftIsPostable(pollDraft))
       return 'A poll needs its question and two filled options.';
+    if (currentTab === 'notes' && devReplyExpanded && devReplyInput && devReplyInput.isConnected && devReplyInput.value.trim() && !replyTo)
+      return 'Load the reply-to note first (press Enter or click Load), or clear the field.';
     return null;
   }
 
@@ -2100,7 +3075,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       fp = await SidecarCore.postFingerprint(
         me(),
         { text: editorApi.getText(), media, poll: currentTab === 'polls' ? pollDraft : null },
-        null
+        currentTab === 'notes' ? replyTo : null
       );
     } catch {
       fp = '';
@@ -2130,13 +3105,18 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     clearRepeatAsked();
     errEl.textContent = '';
     const settings = get(timerSettings);
-    if (settings.postCountdownEnabled && settings.postCountdownSecs > 0) startCountdown(settings.postCountdownSecs);
-    else void publishNow(fp);
+    if (scheduledAt === null && settings.postCountdownEnabled && settings.postCountdownSecs > 0) {
+      startCountdown(settings.postCountdownSecs);
+    } else {
+      void publishNow(fp);
+    }
   }
 
   function startCountdown(secs: number) {
     const started = performance.now();
-    cancelBtn.hidden = false;
+    cancelBtn.classList.add('mono-cancel--countdown');
+    cancelBtn.setAttribute('aria-label', 'Cancel send');
+    cancelBtn.title = 'Cancel send';
     postBtn.classList.add('mono-post--counting');
     const tick = () => {
       const remaining = Math.max(0, secs - (performance.now() - started) / 1000);
@@ -2158,7 +3138,9 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   function stopCountdown() {
     if (countdownRaf !== null) cancelAnimationFrame(countdownRaf);
     countdownRaf = null;
-    cancelBtn.hidden = true;
+    cancelBtn.classList.remove('mono-cancel--countdown');
+    cancelBtn.setAttribute('aria-label', 'Cancel');
+    cancelBtn.title = opts.onClose ? 'Save draft and close' : 'Save draft and clear';
     postBtn.classList.remove('mono-post--counting');
     postBtn.style.removeProperty('--fill');
     postLabel.textContent = postLabelText();
@@ -2181,9 +3163,21 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         return;
       }
     }
+    const scheduleTime = scheduledAt;
+    if (scheduleTime !== null) {
+      const problemNow = submitTimeProblem(scheduleTime, Math.floor(Date.now() / 1000));
+      if (problemNow) {
+        errEl.textContent =
+          problemNow === 'too_soon'
+            ? 'Pick a time at least 5 minutes from now.'
+            : 'Pick a time within the next 90 days.';
+        openMoreOptions('schedule');
+        return;
+      }
+    }
     // One mine at a time: the miner keeps a single worker, and a second
     // post would wait unseen behind the first.
-    if (powBits !== null && get(miningOp)) {
+    if (scheduleTime === null && powBits !== null && get(miningOp)) {
       errEl.textContent = 'Still mining your last post. One at a time.';
       return;
     }
@@ -2197,11 +3191,34 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     // A bare npub/nevent becomes its nostr: form first, so it tags and
     // renders as a reference.
     const text = SidecarCore.linkBareRefs(composer.serializeEditor(editorApi.editor), deps.NT);
+    let reply: { kind: number; tags: string[][] } | null = null;
+    if (!asPoll && replyTo) {
+      const hints: Record<string, string> = {};
+      try {
+        const hintAuthors = SidecarCore.replyHintAuthors(replyTo as unknown as Record<string, unknown>);
+        if (hintAuthors.length) {
+          const outboxMap = await Promise.race([
+            getOutboxRelaysMany(hintAuthors),
+            new Promise<Map<string, string[]>>((res) => setTimeout(() => res(new Map()), 1500))
+          ]);
+          for (const [pk, urls] of outboxMap) {
+            if (urls && urls[0]) hints[pk] = urls[0];
+          }
+        }
+      } catch {
+        // Relay hints are optional; publish proceeds with empty hint slots if lookup fails.
+      }
+      reply = SidecarCore.replyTags(replyTo as unknown as Record<string, unknown>, me(), hints);
+    }
     // What the text tags: a p per person mentioned or quoted, a q per quoted
     // note (including a quote that sits in the attachments), a t per hashtag.
-    const body = SidecarCore.noteBodyTags(SidecarCore.proseWithQuotes(text, asPoll ? [] : media), deps.NT, []);
+    const body = SidecarCore.noteBodyTags(
+      SidecarCore.proseWithQuotes(text, asPoll ? [] : media),
+      deps.NT,
+      reply ? reply.tags : []
+    );
     const template = {
-      kind: asPoll ? SidecarCore.POLL_KIND : 1,
+      kind: asPoll ? SidecarCore.POLL_KIND : reply ? reply.kind : 1,
       // A poll carries no attachments (the core keeps the two apart); a
       // note's pictures ride in its content, as the preview shows them.
       content: asPoll ? text : SidecarCore.composeNoteContent(text, media),
@@ -2210,6 +3227,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
         // The app's own tag, with its NIP-89 handler (as everything else it
         // publishes): clients show "via Zap Cooking" with its name and logo.
         ['client', CLIENT_TAG_IDENTIFIER, ZAP_COOKING_HANDLER_ADDRESS],
+        ...(isSensitive ? [['content-warning', '']] : []),
+        ...(reply ? reply.tags : []),
         ...body.p,
         ...body.q,
         ...body.t,
@@ -2220,6 +3239,82 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
             SidecarCore.imetaTagsForMedia(media))
       ]
     };
+    if (scheduleTime !== null) {
+      const when = formatScheduleTime(scheduleTime, nowSecs);
+      if (!opts.live) {
+        console.info('[monocomposer dry-run schedule]', { ...template, created_at: scheduleTime });
+        showToast('success', `Dry run: would schedule for ${when}`);
+        errEl.textContent = `Dry run: would schedule for ${when}.`;
+        posting = false;
+        postLabel.textContent = postLabelText();
+        refreshPostState();
+        return;
+      }
+      try {
+        const $ndk = get(ndk);
+        const ev = new NDKEvent($ndk);
+        ev.kind = template.kind;
+        ev.content = template.content;
+        ev.tags = template.tags as string[][];
+        const signedRes = await signForSchedule(ev, scheduleTime);
+        if (!signedRes.ok) {
+          errEl.textContent = scheduleErrorCopy(signedRes);
+          if (signedRes.code === 'bad_publish_time') openMoreOptions('schedule');
+          return;
+        }
+        postLabel.textContent = 'Scheduling…';
+        const schedRes = await scheduleEvent(signedRes.event, {
+          relayMode: 'all',
+          relays: [...chosenRelays]
+        });
+        if (!schedRes.ok) {
+          errEl.textContent = scheduleErrorCopy(schedRes);
+          if (schedRes.code === 'bad_publish_time') openMoreOptions('schedule');
+          return;
+        }
+        if (draftTimer) {
+          clearTimeout(draftTimer);
+          draftTimer = null;
+        }
+        if (activeId) {
+          const r = removeDraft(loadDrafts(), loadBlanks(), activeId);
+          storeDrafts(r.all, r.blanks);
+          activeId = null;
+          if (me()) void syncDrafts();
+        }
+        editorApi.setText('');
+        media.length = 0;
+        replyTo = null;
+        isSensitive = false;
+        scheduledAt = null;
+        paintReplySlot();
+        paintOptionChips();
+        renderThumbs();
+        paintDraftsCount();
+        savedEl.textContent = '';
+        tabDirty = false;
+        clearRepeatAsked();
+        if (pollDraft) {
+          pollDraft = null;
+          if (currentTab === 'polls') setPane('polls');
+        }
+        if (opts.onClose) {
+          showToast('success', `Scheduled for ${when}`);
+          closedByPost = true;
+          opts.onClose();
+          return;
+        }
+        showToast('success', `Scheduled for ${when}`);
+        errEl.textContent = `Scheduled for ${when}.`;
+      } catch (e) {
+        errEl.textContent = String((e as Error).message || e);
+      } finally {
+        posting = false;
+        postLabel.textContent = postLabelText();
+        refreshPostState();
+      }
+      return;
+    }
     if (powBits !== null) {
       handOffToMiner(template, powBits, asPoll, fingerprint);
       return;
@@ -2265,6 +3360,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       pollDraft = null;
       if (currentTab === 'polls') setPane('polls');
     }
+    replyTo = null;
+    paintReplySlot();
     savedEl.textContent = '';
     tabDirty = false;
     clearRepeatAsked();
@@ -2363,6 +3460,11 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       }
       editorApi.setText('');
       media.length = 0;
+      replyTo = null;
+      isSensitive = false;
+      scheduledAt = null;
+      paintReplySlot();
+      paintOptionChips();
       renderThumbs();
       paintDraftsCount();
       savedEl.textContent = '';
@@ -2473,7 +3575,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   }
   const toggleRelays = () => {
     if (relayPopover.hidden) renderRelayPopover();
-    else relayPopover.hidden = true;
+    else closeRelayPopover();
   };
   // An opened picker is brought into view above the pinned Post button
   // (its scroll-margin clears the footer); on a tall editor it opened out
@@ -2483,8 +3585,14 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       if (!wrap.classList.contains('hidden')) wrap.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     });
   const segs = {
-    camera: segment(ImageIcon, 'Add a picture or video', () => fileInput.click()),
+    camera: segment(ImageIcon, 'Add a picture or video', () => {
+      closeRelayPopover();
+      closeMoreOptions();
+      fileInput.click();
+    }),
     gif: segment(GifIcon, 'GIF search', () => {
+      closeRelayPopover();
+      closeMoreOptions();
       // Below the button row, full width, as Sidecar seats it (inside the
       // row it was only as wide as its contents).
       if (gifPicker.wrap.previousElementSibling !== actionsEl) actionsEl.after(gifPicker.wrap);
@@ -2492,101 +3600,553 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       revealPicker(gifPicker.wrap);
     }),
     emoji: segment(SmileyIcon, 'Emoji', () => {
+      closeRelayPopover();
+      closeMoreOptions();
       // Below the button row, full width, as Sidecar seats it (inside the
       // row it was only as wide as its contents).
       if (emojiPicker.wrap.previousElementSibling !== actionsEl) actionsEl.after(emojiPicker.wrap);
       emojiPicker.addBtn.click();
       revealPicker(emojiPicker.wrap);
     }),
-    pow: segment(HammerIcon, 'Proof of work', () => cyclePow()),
     relays: segment(GlobeIcon, 'Where this posts', toggleRelays),
-    timer: segment(ClockIcon, 'Send countdown', () => toggleTimerPopover()),
-    schedule: segment(CalendarBlankIcon, 'Schedule lands with the scheduler port', () => {}, true)
+    more: segment(DotsThreeIcon, 'More options', () => {
+      if (moreLayer.hidden) openMoreOptions('main');
+      else closeMoreOptions();
+    })
   };
+  segs.more.classList.add('mono-more-btn');
+  segs.more.setAttribute('data-mono', 'more-btn');
+  segs.more.setAttribute('aria-haspopup', 'dialog');
+  segs.more.setAttribute('aria-expanded', 'false');
+  const moreDotEl = document.createElement('span');
+  moreDotEl.className = 'mono-more-dot';
+  moreDotEl.hidden = true;
+  moreDotEl.setAttribute('aria-hidden', 'true');
+  segs.more.append(moreDotEl);
+
   const SEGS_BY_TAB: Record<MonoTab, (keyof typeof segs)[]> = {
-    notes: ['camera', 'gif', 'emoji', 'pow', 'relays', 'timer', 'schedule'],
-    polls: ['emoji', 'pow', 'relays', 'timer', 'schedule'],
+    notes: ['camera', 'gif', 'emoji', 'relays', 'more'],
+    polls: ['emoji', 'relays', 'more'],
     recipes: [],
     reads: []
   };
   actionsEl.append(fileInput, ...Object.values(segs));
 
-  // Proof of work for THIS note: seeded from Settings and never written
-  // back. The hammer cycles Off, 16, 18, 20, 22 and round, as the old
-  // composer's did; on, it shows the bits. Re-seeded only when the setting
-  // itself changes, so a per-note choice survives until then.
+  // Proof of work for THIS note: seeded from Settings and never written back.
   let powBits: number | null = null;
   let powSettingSeen: number | null | undefined = undefined;
-  const powBitsEl = document.createElement('span');
-  powBitsEl.className = 'mono-pow-bits';
-  segs.pow.append(powBitsEl);
-  function paintPow() {
-    segs.pow.classList.toggle('on', powBits !== null);
-    powBitsEl.textContent = powBits !== null ? String(powBits) : '';
-    const title =
-      powBits !== null
-        ? `Proof of work: ${powBits} bits. ${powLevelFor(powBits).cost} Tap for the next level.`
-        : 'Proof of work: off. Tap to mine some into this note.';
-    segs.pow.title = title;
-    segs.pow.setAttribute('aria-label', title);
-  }
-  function cyclePow() {
-    const order: (number | null)[] = [null, ...POW_LEVELS.map((l) => l.bits)];
-    powBits = order[(order.indexOf(powBits) + 1) % order.length];
-    paintPow();
-  }
-  const unsubPow = timerSettings.subscribe((t) => {
-    const fromSettings = isPowBits(t.powBits) ? t.powBits : null;
-    if (fromSettings === powSettingSeen) return;
-    powSettingSeen = fromSettings;
-    powBits = fromSettings;
-    paintPow();
-  });
-
-  // The send countdown's settings, as the old composer's clock button had
-  // them: on/off and 5/10/15/30 seconds, saved to the same timerSettings.
   void loadTimerSettings();
-  const timerPopover = document.createElement('div');
-  timerPopover.className = 'mono-timer-pop';
-  timerPopover.hidden = true;
-  actionsEl.after(timerPopover);
-  function paintTimerPopover() {
-    const settings = get(timerSettings);
-    timerPopover.replaceChildren();
-    const row = document.createElement('label');
-    row.className = 'mono-timer-row';
-    const box = document.createElement('input');
-    box.type = 'checkbox';
-    box.checked = settings.postCountdownEnabled;
-    box.addEventListener('change', () => {
-      void saveTimerSettings({ ...get(timerSettings), postCountdownEnabled: box.checked });
-      paintTimerPopover();
+
+  function paintOptionChips() {
+    const activePow = scheduledAt === null && powBits !== null;
+    const anyActive = isSensitive || activePow || scheduledAt !== null;
+    moreDotEl.hidden = !anyActive;
+    segs.more.classList.toggle('on', !moreLayer.hidden || anyActive);
+
+    optChipsEl.replaceChildren();
+    if (currentTab !== 'notes' && currentTab !== 'polls') {
+      optChipsEl.hidden = true;
+      return;
+    }
+
+    const addChip = (
+      Icon: ComponentType,
+      label: string,
+      onOpen: () => void,
+      onClear: () => void,
+      clearLabel: string
+    ) => {
+      const chip = document.createElement('span');
+      chip.className = 'mono-opt-chip';
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'mono-opt-chip-open';
+      openBtn.append(ph(Icon, 13, 'bold'), document.createTextNode(label));
+      openBtn.addEventListener('click', onOpen);
+      const xBtn = document.createElement('button');
+      xBtn.type = 'button';
+      xBtn.className = 'mono-opt-chip-x';
+      xBtn.setAttribute('aria-label', clearLabel);
+      xBtn.title = clearLabel;
+      xBtn.append(ph(XIcon, 11, 'bold'));
+      xBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onClear();
+      });
+      chip.append(openBtn, xBtn);
+      optChipsEl.appendChild(chip);
+    };
+
+    if (isSensitive) {
+      addChip(
+        EyeSlashIcon,
+        'Sensitive (NSFW)',
+        () => openMoreOptions('main'),
+        () => {
+          isSensitive = false;
+          paintOptionChips();
+          if (!moreLayer.hidden) renderMoreOptions();
+        },
+        'Remove sensitive warning'
+      );
+    }
+    if (activePow && powBits !== null) {
+      addChip(
+        ShieldIcon,
+        `PoW ${powBits}b`,
+        () => openMoreOptions('main'),
+        () => {
+          powBits = null;
+          paintOptionChips();
+          if (!moreLayer.hidden) renderMoreOptions();
+        },
+        'Turn off proof of work'
+      );
+    }
+    if (scheduledAt !== null) {
+      const when = formatScheduleTime(scheduledAt, Math.floor(Date.now() / 1000));
+      addChip(
+        CalendarBlankIcon,
+        when,
+        () => openMoreOptions('schedule'),
+        () => {
+          scheduledAt = null;
+          postLabel.textContent = postLabelText();
+          paintOptionChips();
+          if (!moreLayer.hidden) renderMoreOptions();
+        },
+        'Clear schedule'
+      );
+    }
+
+    optChipsEl.hidden = optChipsEl.childElementCount === 0;
+  }
+
+  async function pasteImageFromClipboard() {
+    closeMoreOptions();
+    if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+      showToast('error', 'Clipboard image paste is not supported in this browser.');
+      return;
+    }
+    try {
+      const items = await navigator.clipboard.read();
+      const files: File[] = [];
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'));
+        if (!imgType) continue;
+        const blob = await item.getType(imgType);
+        const ext = imgType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'png';
+        files.push(new File([blob], `clipboard-${Date.now()}.${ext}`, { type: imgType }));
+      }
+      if (!files.length) {
+        showToast('error', 'No image found on clipboard.');
+        return;
+      }
+      await uploadFiles(files, { pasted: true });
+    } catch {
+      showToast('error', 'Could not read an image from clipboard.');
+    }
+  }
+
+  function positionMorePopover() {
+    if (moreLayer.hidden) return;
+    if (window.matchMedia('(max-width: 640px)').matches) {
+      moreSheet.style.removeProperty('bottom');
+      moreSheet.style.removeProperty('right');
+      return;
+    }
+    const sheetRect = sheetEl.getBoundingClientRect();
+    const btnRect = segs.more.getBoundingClientRect();
+    const bottom = Math.max(12, sheetRect.bottom - btnRect.top + 10);
+    const right = Math.max(12, sheetRect.right - btnRect.right);
+    moreSheet.style.bottom = `${Math.round(bottom)}px`;
+    moreSheet.style.right = `${Math.round(right)}px`;
+  }
+
+  function closeMoreOptions(restoreFocus = false) {
+    if (moreLayer.hidden) return;
+    moreLayer.hidden = true;
+    moreView = 'main';
+    segs.more.setAttribute('aria-expanded', 'false');
+    paintOptionChips();
+    if (restoreFocus) segs.more.focus();
+  }
+
+  function openMoreOptions(view: 'main' | 'schedule' = 'main') {
+    closeRelayPopover();
+    moreView = view;
+    moreLayer.hidden = false;
+    segs.more.setAttribute('aria-expanded', 'true');
+    renderMoreOptions();
+    paintOptionChips();
+    positionMorePopover();
+    requestAnimationFrame(positionMorePopover);
+  }
+
+  function renderMoreOptions() {
+    moreSheet.replaceChildren();
+
+    const grabber = document.createElement('div');
+    grabber.className = 'mono-more-grabber';
+    grabber.setAttribute('aria-hidden', 'true');
+    moreSheet.appendChild(grabber);
+
+    const head = document.createElement('div');
+    head.className = 'mono-more-head';
+    const headLeft = document.createElement('div');
+    headLeft.className = 'mono-more-head-left';
+
+    if (moreView === 'schedule') {
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'mono-more-icon-btn';
+      backBtn.setAttribute('aria-label', 'Back to More options');
+      backBtn.append(ph(ArrowLeftIcon, 16, 'bold'));
+      backBtn.addEventListener('click', () => {
+        moreView = 'main';
+        renderMoreOptions();
+        positionMorePopover();
+      });
+      headLeft.appendChild(backBtn);
+    }
+
+    const title = document.createElement('h3');
+    title.className = 'mono-more-title';
+    title.textContent = moreView === 'schedule' ? 'Schedule post' : 'More options';
+    headLeft.appendChild(title);
+
+    const closeBtnEl = document.createElement('button');
+    closeBtnEl.type = 'button';
+    closeBtnEl.className = 'mono-more-icon-btn';
+    closeBtnEl.setAttribute('aria-label', 'Close menu');
+    closeBtnEl.append(ph(XIcon, 15, 'bold'));
+    closeBtnEl.addEventListener('click', () => closeMoreOptions(true));
+
+    head.append(headLeft, closeBtnEl);
+    moreSheet.appendChild(head);
+
+    if (moreView === 'schedule') {
+      const nowSecs = Math.floor(Date.now() / 1000);
+      const bounds = pickerBounds(nowSecs);
+      const initialAt = scheduledAt ?? Math.ceil((nowSecs + 3600) / 300) * 300;
+
+      const body = document.createElement('div');
+      body.className = 'mono-sched-body';
+
+      const lbl = document.createElement('label');
+      lbl.className = 'mono-sched-label';
+      lbl.htmlFor = 'mono-sched-input';
+      lbl.textContent = 'Post at';
+
+      const input = document.createElement('input');
+      input.id = 'mono-sched-input';
+      input.className = 'mono-sched-input';
+      input.type = 'datetime-local';
+      input.min = toLocalInputValue(bounds.min);
+      input.max = toLocalInputValue(bounds.max);
+      input.value = toLocalInputValue(Math.min(Math.max(initialAt, bounds.min), bounds.max));
+
+      const presets = document.createElement('div');
+      presets.className = 'mono-sched-presets';
+      const in1h = Math.ceil((nowSecs + 3600) / 60) * 60;
+      const tmrw = new Date((nowSecs + 86400) * 1000);
+      tmrw.setHours(9, 0, 0, 0);
+      const tmrw9 = Math.floor(tmrw.getTime() / 1000);
+      for (const [text, ts] of [
+        ['In 1 hour', in1h],
+        ['Tomorrow 9 AM', tmrw9]
+      ] as [string, number][]) {
+        const pb = document.createElement('button');
+        pb.type = 'button';
+        pb.className = 'mono-more-pill';
+        pb.textContent = text;
+        pb.addEventListener('click', () => {
+          input.value = toLocalInputValue(ts);
+          validate(true);
+        });
+        presets.appendChild(pb);
+      }
+
+      const hint = document.createElement('p');
+      hint.className = 'mono-sched-hint';
+      hint.textContent = 'Your local time. 5 minutes to 90 days ahead.';
+
+      const validate = (quiet = false): number | null => {
+        const picked = fromLocalInputValue(input.value);
+        if (picked === null) {
+          if (!quiet) {
+            hint.textContent = 'Choose a valid date and time.';
+            hint.classList.add('is-err');
+          }
+          return null;
+        }
+        const prob = pickedTimeProblem(picked, Math.floor(Date.now() / 1000));
+        if (prob === 'too_soon') {
+          hint.textContent = 'Pick a time at least 5 minutes from now.';
+          hint.classList.add('is-err');
+          return null;
+        }
+        if (prob === 'too_far') {
+          hint.textContent = 'Pick a time within the next 90 days.';
+          hint.classList.add('is-err');
+          return null;
+        }
+        hint.textContent = `Will post ${formatScheduleTime(picked, Math.floor(Date.now() / 1000))}.`;
+        hint.classList.remove('is-err');
+        return picked;
+      };
+
+      input.addEventListener('input', () => validate(true));
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const picked = validate();
+          if (picked !== null) {
+            scheduledAt = picked;
+            postLabel.textContent = postLabelText();
+            closeMoreOptions(true);
+          }
+        }
+      });
+
+      const footer = document.createElement('div');
+      footer.className = 'mono-sched-actions';
+      if (scheduledAt !== null) {
+        const clearBtn = document.createElement('button');
+        clearBtn.type = 'button';
+        clearBtn.className = 'mono-sched-clear';
+        clearBtn.textContent = 'Clear';
+        clearBtn.addEventListener('click', () => {
+          scheduledAt = null;
+          postLabel.textContent = postLabelText();
+          closeMoreOptions(true);
+        });
+        footer.appendChild(clearBtn);
+      }
+      const doneBtn = document.createElement('button');
+      doneBtn.type = 'button';
+      doneBtn.className = 'mono-sched-done';
+      doneBtn.textContent = 'Done';
+      doneBtn.addEventListener('click', () => {
+        const picked = validate();
+        if (picked === null) return;
+        scheduledAt = picked;
+        postLabel.textContent = postLabelText();
+        closeMoreOptions(true);
+      });
+      footer.appendChild(doneBtn);
+
+      body.append(lbl, input, presets, hint, footer);
+      moreSheet.appendChild(body);
+      return;
+    }
+
+    const list = document.createElement('div');
+    list.className = 'mono-more-list';
+
+    const makeRow = (rowOpts: {
+      icon: ComponentType;
+      label: string;
+      sub?: string;
+      subAccent?: boolean;
+      kind: 'chevron' | 'switch';
+      checked?: boolean;
+      disabled?: boolean;
+      testId: string;
+      onClick: () => void;
+    }) => {
+      const row = document.createElement('div');
+      row.className = 'mono-more-row' + (rowOpts.checked ? ' is-on' : '');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mono-more-row-main';
+      btn.setAttribute('data-mono', rowOpts.testId);
+      if (rowOpts.kind === 'switch') {
+        btn.setAttribute('role', 'switch');
+        btn.setAttribute('aria-checked', String(!!rowOpts.checked));
+      }
+      if (rowOpts.disabled) btn.disabled = true;
+
+      const ico = document.createElement('span');
+      ico.className = 'mono-more-row-ico';
+      ico.append(ph(rowOpts.icon, 20));
+
+      const copy = document.createElement('span');
+      copy.className = 'mono-more-row-copy';
+      const lbl = document.createElement('span');
+      lbl.className = 'mono-more-row-label';
+      lbl.textContent = rowOpts.label;
+      copy.appendChild(lbl);
+      if (rowOpts.sub) {
+        const sub = document.createElement('span');
+        sub.className = 'mono-more-row-sub' + (rowOpts.subAccent ? ' is-accent' : '');
+        sub.textContent = rowOpts.sub;
+        copy.appendChild(sub);
+      }
+
+      const end = document.createElement('span');
+      end.className = 'mono-more-row-end';
+      if (rowOpts.kind === 'switch') {
+        const sw = document.createElement('span');
+        sw.className = 'mono-switch' + (rowOpts.checked ? ' is-on' : '');
+        sw.setAttribute('aria-hidden', 'true');
+        end.appendChild(sw);
+      } else {
+        end.append(ph(CaretRightIcon, 16, 'bold'));
+      }
+
+      btn.append(ico, copy, end);
+      btn.addEventListener('click', rowOpts.onClick);
+      row.appendChild(btn);
+      return row;
+    };
+
+    // 1. Paste image from clipboard (Notes only)
+    if (currentTab === 'notes') {
+      list.appendChild(
+        makeRow({
+          icon: ClipboardIcon,
+          label: 'Paste image from clipboard',
+          kind: 'chevron',
+          testId: 'more-paste-img',
+          onClick: () => void pasteImageFromClipboard()
+        })
+      );
+    }
+
+    // 2. Mark as sensitive (NSFW / NIP-36 content-warning)
+    list.appendChild(
+      makeRow({
+        icon: EyeSlashIcon,
+        label: 'Mark as sensitive',
+        sub: isSensitive ? 'Adds NSFW content warning tag' : undefined,
+        subAccent: isSensitive,
+        kind: 'switch',
+        checked: isSensitive,
+        testId: 'more-nsfw',
+        onClick: () => {
+          isSensitive = !isSensitive;
+          paintOptionChips();
+          renderMoreOptions();
+        }
+      })
+    );
+
+    // 3. Proof of work (toggle + difficulty pills)
+    const powDisabled = scheduledAt !== null;
+    const powOn = !powDisabled && powBits !== null;
+    const powRow = makeRow({
+      icon: ShieldIcon,
+      label: 'Proof of work',
+      sub: powDisabled
+        ? 'Off while a schedule time is set.'
+        : powOn && powBits !== null
+          ? `${powBits} bits · ${powLevelFor(powBits).cost}`
+          : 'Mine proof of work into this note.',
+      kind: 'switch',
+      checked: powOn,
+      disabled: powDisabled,
+      testId: 'more-pow',
+      onClick: () => {
+        if (powDisabled) return;
+        powBits = powBits !== null ? null : (powSettingSeen ?? 16);
+        paintOptionChips();
+        renderMoreOptions();
+        positionMorePopover();
+      }
     });
-    row.append(document.createTextNode('Send countdown'), box);
-    timerPopover.appendChild(row);
-    if (settings.postCountdownEnabled) {
-      const secsRow = document.createElement('div');
-      secsRow.className = 'mono-timer-secs';
+    if (powOn && powBits !== null) {
+      const subRow = document.createElement('div');
+      subRow.className = 'mono-more-subrow';
+      for (const lvl of POW_LEVELS) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'mono-more-pill' + (powBits === lvl.bits ? ' on' : '');
+        b.textContent = `${lvl.bits}`;
+        b.title = `${lvl.bits} bits · ${lvl.cost}`;
+        b.addEventListener('click', () => {
+          powBits = lvl.bits;
+          paintOptionChips();
+          renderMoreOptions();
+        });
+        subRow.appendChild(b);
+      }
+      powRow.appendChild(subRow);
+    }
+    list.appendChild(powRow);
+
+    // 4. Schedule post
+    const schedSub =
+      scheduledAt !== null ? formatScheduleTime(scheduledAt, Math.floor(Date.now() / 1000)) : undefined;
+    list.appendChild(
+      makeRow({
+        icon: CalendarBlankIcon,
+        label: 'Schedule post',
+        sub: schedSub,
+        subAccent: scheduledAt !== null,
+        kind: 'chevron',
+        checked: scheduledAt !== null,
+        testId: 'more-schedule',
+        onClick: () => {
+          moreView = 'schedule';
+          renderMoreOptions();
+          positionMorePopover();
+        }
+      })
+    );
+
+    // 5. Send countdown (toggle + seconds pills)
+    const tSettings = get(timerSettings);
+    const timerRow = makeRow({
+      icon: ClockIcon,
+      label: 'Send countdown',
+      sub: tSettings.postCountdownEnabled
+        ? `Wait ${tSettings.postCountdownSecs}s before sending`
+        : 'Brief undo window before posting',
+      kind: 'switch',
+      checked: tSettings.postCountdownEnabled,
+      testId: 'more-countdown',
+      onClick: () => {
+        const cur = get(timerSettings);
+        void saveTimerSettings({ ...cur, postCountdownEnabled: !cur.postCountdownEnabled });
+        renderMoreOptions();
+        positionMorePopover();
+      }
+    });
+    if (tSettings.postCountdownEnabled) {
+      const subRow = document.createElement('div');
+      subRow.className = 'mono-more-subrow';
       for (const secs of [5, 10, 15, 30]) {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = 'tool-btn' + (settings.postCountdownSecs === secs ? ' on' : '');
+        b.className = 'mono-more-pill' + (tSettings.postCountdownSecs === secs ? ' on' : '');
         b.textContent = `${secs}s`;
         b.addEventListener('click', () => {
           void saveTimerSettings({ ...get(timerSettings), postCountdownSecs: secs });
-          paintTimerPopover();
+          renderMoreOptions();
         });
-        secsRow.appendChild(b);
+        subRow.appendChild(b);
       }
-      timerPopover.appendChild(secsRow);
+      timerRow.appendChild(subRow);
     }
-    segs.timer.classList.toggle('on', settings.postCountdownEnabled);
+    list.appendChild(timerRow);
+
+    moreSheet.appendChild(list);
   }
-  function toggleTimerPopover() {
-    timerPopover.hidden = !timerPopover.hidden;
-    if (!timerPopover.hidden) paintTimerPopover();
-  }
-  const unsubTimer = timerSettings.subscribe((t) => segs.timer.classList.toggle('on', t.postCountdownEnabled));
+
+  moreLayer.addEventListener('click', (e) => {
+    if (e.target === moreLayer) closeMoreOptions(true);
+  });
+
+  const unsubPow = timerSettings.subscribe((t) => {
+    const fromSettings = isPowBits(t.powBits) ? t.powBits : null;
+    if (fromSettings !== powSettingSeen) {
+      powSettingSeen = fromSettings;
+      powBits = fromSettings;
+    }
+    paintOptionChips();
+    if (!moreLayer.hidden && moreView === 'main') renderMoreOptions();
+  });
 
   function paintSegments() {
     const shown = SEGS_BY_TAB[currentTab];
@@ -2594,7 +4154,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       b.style.display = shown.includes(name as keyof typeof segs) ? '' : 'none';
     }
     actionsEl.style.display = shown.length ? '' : 'none';
-    timerPopover.hidden = true;
+    closeMoreOptions();
+    paintOptionChips();
   }
 
   // ── polls: the same draft, raised on the Polls tab ──────────
@@ -2665,29 +4226,230 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     return area;
   }
 
-  function coverDrop(kind: string): HTMLElement {
-    const box = document.createElement('div');
-    box.style.cssText =
-      'border:1px dashed var(--border,#444);border-radius:12px;padding:18px;text-align:center;color:var(--muted,#999);font-size:13px;margin:10px 0';
-    box.textContent = `Add a cover ${kind} — shown at the top and in link previews (upload lands with the media port)`;
-    return box;
+  function coverPicker(optsCover: {
+    kind: 'photo' | 'image';
+    getUrl: () => string;
+    setUrl: (url: string) => void;
+  }): HTMLElement {
+    const { kind, getUrl, setUrl } = optsCover;
+    const labelNoun = kind === 'photo' ? 'cover photo' : 'cover image';
+    const badgeText = kind === 'photo' ? 'Cover photo' : 'Cover image';
+    const wrap = document.createElement('div');
+    wrap.className = 'mono-lf-cover-wrap';
+
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    fileInput.accept = 'image/*';
+    fileInput.hidden = true;
+
+    const dropBtn = document.createElement('button');
+    dropBtn.type = 'button';
+    dropBtn.className = 'mono-lf-drop';
+    const ico = document.createElement('span');
+    ico.className = 'mono-lf-drop-ico';
+    ico.appendChild(ph(ImageIcon, 20));
+    const textCol = document.createElement('span');
+    textCol.className = 'mono-lf-drop-text';
+    const strong = document.createElement('strong');
+    strong.textContent = `Add a ${labelNoun}`;
+    const sub = document.createElement('span');
+    sub.textContent = 'Click to upload or drop an image — shown at the top and in link previews';
+    textCol.append(strong, sub);
+    dropBtn.append(ico, textCol);
+
+    const coverBox = document.createElement('div');
+    coverBox.className = 'mono-lf-cover';
+    coverBox.hidden = true;
+
+    const urlToggle = document.createElement('button');
+    urlToggle.type = 'button';
+    urlToggle.className = 'mono-lf-disclose';
+    urlToggle.textContent = 'Or paste an image URL';
+
+    const urlRow = document.createElement('div');
+    urlRow.className = 'mono-lf-url-row';
+    urlRow.hidden = true;
+    const urlInput = document.createElement('input');
+    urlInput.type = 'url';
+    urlInput.placeholder = 'https://…';
+    urlInput.setAttribute('aria-label', `Paste ${labelNoun} URL`);
+    const urlAdd = document.createElement('button');
+    urlAdd.type = 'button';
+    urlAdd.className = 'mono-lf-url-add';
+    urlAdd.textContent = 'Use link';
+    urlRow.append(urlInput, urlAdd);
+
+    const coverErr = document.createElement('div');
+    coverErr.className = 'mono-lf-err';
+    coverErr.setAttribute('role', 'status');
+
+    let busy = false;
+
+    const paint = () => {
+      const current = getUrl().trim();
+      if (current) {
+        dropBtn.hidden = true;
+        urlToggle.hidden = true;
+        urlRow.hidden = true;
+        coverBox.hidden = false;
+        coverBox.replaceChildren();
+        const img = document.createElement('img');
+        img.src = current;
+        img.alt = badgeText;
+        img.decoding = 'async';
+        const chip = document.createElement('span');
+        chip.className = 'mono-lf-cover-chip';
+        chip.append(ph(ImageIcon, 13), document.createTextNode(badgeText));
+        const actions = document.createElement('div');
+        actions.className = 'mono-lf-cover-actions';
+        const replaceBtn = document.createElement('button');
+        replaceBtn.type = 'button';
+        replaceBtn.className = 'mono-lf-cover-btn';
+        replaceBtn.textContent = busy ? 'Uploading…' : 'Replace';
+        replaceBtn.disabled = busy;
+        replaceBtn.addEventListener('click', () => fileInput.click());
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'mono-lf-cover-btn mono-lf-cover-btn--icon';
+        removeBtn.title = `Remove ${labelNoun}`;
+        removeBtn.setAttribute('aria-label', `Remove ${labelNoun}`);
+        removeBtn.disabled = busy;
+        removeBtn.appendChild(ph(XIcon, 14));
+        removeBtn.addEventListener('click', () => {
+          coverErr.textContent = '';
+          setUrl('');
+          draftSaveSoon();
+          paintNeed();
+          refreshPostState();
+          paint();
+        });
+        actions.append(replaceBtn, removeBtn);
+        coverBox.append(img, chip, actions);
+      } else {
+        coverBox.hidden = true;
+        coverBox.replaceChildren();
+        dropBtn.hidden = false;
+        dropBtn.disabled = busy;
+        dropBtn.classList.toggle('is-uploading', busy);
+        strong.textContent = busy ? `Uploading ${labelNoun}…` : `Add a ${labelNoun}`;
+        sub.textContent = busy
+          ? 'Sending to your media server'
+          : 'Click to upload or drop an image — shown at the top and in link previews';
+        urlToggle.hidden = busy;
+      }
+    };
+
+    async function handleFile(file: File | null | undefined) {
+      if (!file || busy) return;
+      if (!file.type.startsWith('image/')) {
+        coverErr.textContent = 'Please choose an image file.';
+        return;
+      }
+      const pubkey = me();
+      if (!pubkey) {
+        coverErr.textContent = 'Sign in to upload a cover image.';
+        return;
+      }
+      coverErr.textContent = '';
+      busy = true;
+      uploadsInFlight++;
+      refreshPostState();
+      paint();
+      try {
+        const info: Record<string, unknown> = {};
+        const url = await composer.uploadMedia(file, pubkey, { info });
+        setUrl(url);
+        urlInput.value = '';
+        urlRow.hidden = true;
+        draftSaveSoon();
+        paintNeed();
+      } catch (e) {
+        coverErr.replaceChildren(...SidecarCore.uploadErrorParts(e));
+        showToast('error', (e as Error)?.message || `Could not upload ${labelNoun}.`);
+      } finally {
+        busy = false;
+        uploadsInFlight = Math.max(0, uploadsInFlight - 1);
+        refreshPostState();
+        paint();
+      }
+    }
+
+    const bindDrop = (target: HTMLElement) => {
+      target.addEventListener('dragover', (e) => {
+        if (!e.dataTransfer?.types?.includes('Files')) return;
+        e.preventDefault();
+        target.classList.add('drop-target');
+      });
+      target.addEventListener('dragleave', () => target.classList.remove('drop-target'));
+      target.addEventListener('drop', (e) => {
+        e.preventDefault();
+        target.classList.remove('drop-target');
+        const f = e.dataTransfer?.files?.[0];
+        if (f) void handleFile(f);
+      });
+    };
+    bindDrop(dropBtn);
+    bindDrop(coverBox);
+
+    dropBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      const f = fileInput.files?.[0];
+      fileInput.value = '';
+      if (f) void handleFile(f);
+    });
+
+    urlToggle.addEventListener('click', () => {
+      urlRow.hidden = !urlRow.hidden;
+      if (!urlRow.hidden) urlInput.focus();
+    });
+    const commitUrl = () => {
+      const raw = urlInput.value.trim();
+      if (!raw) return;
+      if (!/^https?:\/\/\S+$/i.test(raw)) {
+        coverErr.textContent = 'Enter a valid http:// or https:// image URL.';
+        return;
+      }
+      coverErr.textContent = '';
+      setUrl(raw);
+      urlInput.value = '';
+      urlRow.hidden = true;
+      draftSaveSoon();
+      paintNeed();
+      refreshPostState();
+      paint();
+    };
+    urlAdd.addEventListener('click', commitUrl);
+    urlInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        commitUrl();
+      }
+    });
+
+    paint();
+    wrap.append(coverBox, dropBtn, urlToggle, urlRow, coverErr, fileInput);
+    return wrap;
   }
 
   function buildRecipePane(): HTMLElement {
     const pane = document.createElement('div');
     const title = document.createElement('input');
     title.type = 'text';
+    title.className = 'mono-lf-title';
     title.placeholder = 'Recipe name';
+    title.setAttribute('aria-label', 'Recipe name');
     title.value = recipeForm.name;
-    title.style.cssText =
-      'width:100%;box-sizing:border-box;background:transparent;border:none;border-bottom:1px solid var(--border,#333);color:var(--text,#fff);font-family:var(--font-display,Georgia,serif);font-size:32px;padding:4px 0;margin:4px 0 12px';
     title.addEventListener('input', () => {
       recipeForm.name = title.value;
       draftSaveSoon();
       paintNeed();
     });
     pane.appendChild(title);
-    pane.appendChild(coverDrop('photo'));
+    pane.appendChild(coverPicker({
+      kind: 'photo',
+      getUrl: () => recipeForm.cover,
+      setUrl: (url) => { recipeForm.cover = url; }
+    }));
     pane.appendChild(field('Summary', areaInput('What makes this one worth making', recipeForm.summary, (v) => (recipeForm.summary = v))));
     const times = document.createElement('div');
     times.style.cssText = 'display:flex;gap:10px';
@@ -2785,17 +4547,22 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     const pane = document.createElement('div');
     const title = document.createElement('input');
     title.type = 'text';
-    title.placeholder = 'Title';
+    title.className = 'mono-lf-title';
+    title.placeholder = 'Article title';
+    title.setAttribute('aria-label', 'Article title');
     title.value = articleForm.title;
-    title.style.cssText =
-      'width:100%;box-sizing:border-box;background:transparent;border:none;border-bottom:1px solid var(--border,#333);color:var(--text,#fff);font-family:var(--font-display,Georgia,serif);font-size:32px;padding:4px 0;margin:4px 0 12px';
     title.addEventListener('input', () => {
       articleForm.title = title.value;
       draftSaveSoon();
+      paintNeed();
       refreshPostState();
     });
     pane.appendChild(title);
-    pane.appendChild(coverDrop('image'));
+    pane.appendChild(coverPicker({
+      kind: 'image',
+      getUrl: () => articleForm.cover,
+      setUrl: (url) => { articleForm.cover = url; }
+    }));
     pane.appendChild(field('Summary', areaInput('A sentence or two that readers see before they open it', articleForm.summary, (v) => (articleForm.summary = v))));
     pane.appendChild(field('Topics', textInput('Add a topic', '', (v) => {
       if (v.endsWith(' ') && v.trim()) {
@@ -2810,6 +4577,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     const body = areaInput('Write your article. Markdown works: **bold**, ## headings, > quotes.', articleForm.body, (v) => {
       articleForm.body = v;
       paintCount();
+      paintNeed();
       draftSaveSoon();
     }, 14);
     body.style.minHeight = '280px';
@@ -2819,23 +4587,108 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       body.value = body.value.slice(0, at) + before + body.value.slice(at, end) + after + body.value.slice(end);
       body.focus();
       articleForm.body = body.value;
+      paintCount();
+      paintNeed();
       draftSaveSoon();
     };
-    for (const [Icon, title, before, after] of [
+    for (const [Icon, label, before, after] of [
       [TextBIcon, 'Bold', '**', '**'],
       [TextItalicIcon, 'Italic', '_', '_'],
       [TextHTwoIcon, 'Heading', '## ', ''],
       [QuotesIcon, 'Quote', '> ', ''],
       [ListBulletsIcon, 'Bulleted list', '- ', ''],
       [ListNumbersIcon, 'Numbered list', '1. ', ''],
-      [CodeIcon, 'Code', '`', '`'],
-      [ImageIcon, 'Picture by address', '![](', ')']
+      [CodeIcon, 'Code', '`', '`']
     ] as [ComponentType, string, string, string][]) {
-      const b = iconButton(Icon, title);
+      const b = iconButton(Icon, label);
       b.addEventListener('click', () => wrapSelection(before, after));
       toolbar.appendChild(b);
     }
-    pane.append(toolbar, body);
+
+    // Inline image upload via the same media port used by Notes & cover pickers.
+    const bodyFileInput = document.createElement('input');
+    bodyFileInput.type = 'file';
+    bodyFileInput.accept = 'image/*';
+    bodyFileInput.multiple = true;
+    bodyFileInput.hidden = true;
+    const imgToolBtn = iconButton(ImageIcon, 'Upload image', 'tool-btn mono-icon-btn mono-lf-tool');
+    let bodyUploads = 0;
+
+    async function uploadInlineImage(file: File) {
+      if (!file.type.startsWith('image/')) return;
+      const pubkey = me();
+      if (!pubkey) {
+        showToast('error', 'Sign in to upload images.');
+        return;
+      }
+      const safeName = (file.name || 'image').replace(/[\[\]()\r\n]/g, '');
+      const token = `![Uploading ${safeName}…]()`;
+      const at = body.selectionStart ?? body.value.length;
+      const end = body.selectionEnd ?? at;
+      const before = body.value.slice(0, at);
+      const after = body.value.slice(end);
+      const lead = !before ? '' : before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+      const trail = !after ? '\n\n' : after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n';
+      const block = `${lead}${token}${trail}`;
+      body.value = before + block + after;
+      const nextPos = before.length + block.length;
+      body.setSelectionRange(nextPos, nextPos);
+      articleForm.body = body.value;
+      paintCount();
+      paintNeed();
+      draftSaveSoon();
+
+      bodyUploads++;
+      uploadsInFlight++;
+      imgToolBtn.classList.add('is-uploading');
+      refreshPostState();
+      try {
+        const info: Record<string, unknown> = {};
+        const url = await composer.uploadMedia(file, pubkey, { info });
+        body.value = body.value.replace(token, `![](${url})`);
+        articleForm.body = body.value;
+        paintCount();
+        paintNeed();
+        draftSaveSoon();
+      } catch (e) {
+        body.value = body.value.replace(block, lead && trail ? '\n' : '').replace(token, '');
+        articleForm.body = body.value;
+        errEl.replaceChildren(...SidecarCore.uploadErrorParts(e));
+        showToast('error', (e as Error)?.message || 'Could not upload image.');
+        paintCount();
+        paintNeed();
+      } finally {
+        bodyUploads = Math.max(0, bodyUploads - 1);
+        uploadsInFlight = Math.max(0, uploadsInFlight - 1);
+        if (!bodyUploads) imgToolBtn.classList.remove('is-uploading');
+        refreshPostState();
+      }
+    }
+
+    imgToolBtn.addEventListener('click', () => bodyFileInput.click());
+    bodyFileInput.addEventListener('change', () => {
+      const files = Array.from(bodyFileInput.files || []);
+      bodyFileInput.value = '';
+      for (const f of files) void uploadInlineImage(f);
+    });
+    body.addEventListener('paste', (e) => {
+      const files = Array.from(e.clipboardData?.files || []).filter((f) => f.type.startsWith('image/'));
+      if (!files.length) return;
+      e.preventDefault();
+      for (const f of files) void uploadInlineImage(f);
+    });
+    body.addEventListener('dragover', (e) => {
+      if (e.dataTransfer?.types?.includes('Files')) e.preventDefault();
+    });
+    body.addEventListener('drop', (e) => {
+      const files = Array.from(e.dataTransfer?.files || []).filter((f) => f.type.startsWith('image/'));
+      if (!files.length) return;
+      e.preventDefault();
+      for (const f of files) void uploadInlineImage(f);
+    });
+
+    toolbar.appendChild(imgToolBtn);
+    pane.append(toolbar, bodyFileInput, body);
     return pane;
   }
 
@@ -2866,14 +4719,10 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     if (currentTab === 'reads') {
       const words = (articleForm.body.match(/\S+/g) || []).length;
       countEl.textContent = `${words} words · ${Math.max(1, Math.ceil(words / 220))} min read`;
-      dockCountEl.textContent = '';
     } else if (currentTab === 'notes' || currentTab === 'polls') {
-      const len = String(editorApi.getText().length);
-      countEl.textContent = len;
-      dockCountEl.textContent = currentTab === 'notes' ? len : '';
+      countEl.textContent = String(editorApi.getText().length);
     } else {
       countEl.textContent = '';
-      dockCountEl.textContent = '';
     }
   }
 
@@ -2944,9 +4793,10 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     });
     if (countdownRaf !== null) stopCountdown();
     clearRepeatAsked();
-    relayPopover.hidden = true;
+    closeRelayPopover();
     errEl.textContent = '';
     postLabel.textContent = postLabelText();
+    paintReplySlot();
     paintSegments();
     paintNeed();
     paintCount();
@@ -3000,6 +4850,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
 
   // ── post button state ────────────────────────────────────────
   function refreshPostState() {
+    cancelBtn.disabled = posting;
     if (currentTab === 'recipes' || currentTab === 'reads') {
       postBtn.disabled = posting;
       return;
@@ -3011,18 +4862,160 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
     postBtn.disabled = posting || uploadsInFlight > 0 || !hasBody || !pollOk || repeatHold;
   }
 
+  function saveAndClearComposer() {
+    closeRelayPopover();
+    closeMoreOptions();
+    closeDraftsPane();
+    if (countdownRaf !== null) stopCountdown();
+    if (showPreview) setPreview('write');
+    errEl.textContent = '';
+
+    if (currentTab === 'notes' || currentTab === 'polls') {
+      const hadContent = draftHasContent(noteFields());
+      let savedOk = false;
+      if (hadContent) {
+        savedOk = saveNow();
+        if (me()) void syncDrafts();
+      }
+      parked[editorTab] = null;
+      replyTo = null;
+      isSensitive = false;
+      scheduledAt = null;
+      paintReplySlot();
+      paintOptionChips();
+      loadEditor(null);
+      if (currentTab === 'polls') {
+        pollEditor.addBtn.click();
+        pollEditor.paint();
+      }
+      if (hadContent) {
+        if (savedOk) {
+          const check = ph(CheckIcon, 13);
+          check.classList.add('mono-saved-check');
+          savedEl.replaceChildren(check, document.createTextNode('Draft saved'));
+          showToast('success', 'Draft saved');
+        } else {
+          savedEl.textContent = 'Could not save';
+        }
+      } else {
+        savedEl.replaceChildren();
+      }
+      paintCount();
+      paintDraftsCount();
+      syncDockState();
+      editorApi.focus();
+      return;
+    }
+
+    if (currentTab === 'recipes') {
+      const hadContent = recipeHasContent();
+      if (hadContent) {
+        const ok = saveNow();
+        if (ok) showToast('success', 'Draft saved');
+      }
+      recipeForm.name = '';
+      recipeForm.cover = '';
+      recipeForm.summary = '';
+      recipeForm.prep = '';
+      recipeForm.cook = '';
+      recipeForm.servings = '';
+      recipeForm.ingredients = [];
+      recipeForm.directions = [];
+      recipeForm.notes = '';
+      recipeForm.categories = [];
+      recipeForm.source = '';
+      tabDirty = false;
+      paintPane('recipes', false);
+      if (hadContent) {
+        const check = ph(CheckIcon, 13);
+        check.classList.add('mono-saved-check');
+        savedEl.replaceChildren(check, document.createTextNode('Draft saved'));
+      } else {
+        savedEl.replaceChildren();
+      }
+      paintDraftsCount();
+      return;
+    }
+
+    if (currentTab === 'reads') {
+      const hadContent = articleHasContent();
+      if (hadContent) {
+        const ok = saveNow();
+        if (ok) showToast('success', 'Draft saved');
+      }
+      articleForm.title = '';
+      articleForm.cover = '';
+      articleForm.summary = '';
+      articleForm.topics = [];
+      articleForm.body = '';
+      tabDirty = false;
+      paintPane('reads', false);
+      if (hadContent) {
+        const check = ph(CheckIcon, 13);
+        check.classList.add('mono-saved-check');
+        savedEl.replaceChildren(check, document.createTextNode('Draft saved'));
+      } else {
+        savedEl.replaceChildren();
+      }
+      paintDraftsCount();
+    }
+  }
+
+  dockToolsBtn.addEventListener('click', () => {
+    const behavior: ScrollBehavior = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      ? 'auto'
+      : 'smooth';
+    sheetEl.scrollIntoView({ block: 'end', behavior });
+  });
   postBtn.addEventListener('click', () => void onPost());
-  cancelBtn.addEventListener('click', () => stopCountdown());
+  cancelBtn.addEventListener('click', () => {
+    if (countdownRaf !== null) stopCountdown();
+    else if (opts.onClose) opts.onClose();
+    else saveAndClearComposer();
+  });
 
   // ── drafts button + pane ─────────────────────────────────────
   const draftsBtn = el<HTMLButtonElement>('drafts');
   draftsBtn.append(draftsIcon, draftsCountEl);
-  draftsBtn.addEventListener('click', () => renderDraftsPane());
+  draftsBtn.addEventListener('click', () => {
+    closeRelayPopover();
+    renderDraftsPane();
+  });
   const closeBtn = page.querySelector<HTMLButtonElement>('[data-mono="close"]');
-  if (closeBtn && opts.onClose) {
+  if (closeBtn) {
     closeBtn.appendChild(ph(XCircleIcon, 24));
-    closeBtn.addEventListener('click', () => opts.onClose?.());
+    closeBtn.addEventListener('click', () => {
+      if (opts.onClose) opts.onClose();
+      else saveAndClearComposer();
+    });
   }
+
+  segs.relays.setAttribute('aria-haspopup', 'dialog');
+  segs.relays.setAttribute('aria-expanded', 'false');
+  const onRelayPointerDown = (e: PointerEvent) => {
+    const target = e.target as Node | null;
+    if (!relayPopover.hidden && (!target || (!relayPopover.contains(target) && !segs.relays.contains(target)))) {
+      closeRelayPopover();
+    }
+    if (!moreLayer.hidden && (!target || (!moreSheet.contains(target) && !segs.more.contains(target)))) {
+      closeMoreOptions();
+    }
+  };
+  const onRelayKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && !moreLayer.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMoreOptions(true);
+      return;
+    }
+    if (e.key === 'Escape' && !relayPopover.hidden) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeRelayPopover(true);
+    }
+  };
+  document.addEventListener('pointerdown', onRelayPointerDown, true);
+  document.addEventListener('keydown', onRelayKeyDown, true);
 
   // ── who is writing ───────────────────────────────────────────
   (async () => {
@@ -3115,6 +5108,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
   const onResize = () => {
     readLayoutMetrics();
     syncDockState();
+    positionRelayPopover();
+    positionMorePopover();
   };
   const onScroll = () => syncDockState();
   const onSelectionChange = () => {
@@ -3148,6 +5143,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
             dockRaf = null;
             syncDockState();
             keepCaretClear();
+            positionRelayPopover();
+            positionMorePopover();
           });
         })
       : null;
@@ -3188,7 +5185,8 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       sheetObserver?.disconnect();
       scrollTarget.removeEventListener('scroll', onScroll);
       document.removeEventListener('selectionchange', onSelectionChange);
-      unsubTimer();
+      document.removeEventListener('pointerdown', onRelayPointerDown, true);
+      document.removeEventListener('keydown', onRelayKeyDown, true);
       unsubPow();
       releaseGifRoute();
       window.removeEventListener('resize', onResize);
@@ -3208,6 +5206,7 @@ export async function mountMonoComposer(container: HTMLElement, opts: MountOptio
       if (!page.querySelector('.compose-drafts-pane')) renderDraftsPane();
     },
     setTab(tab: MonoTab) {
+      closeDraftsPane();
       // Already there: nothing to rebuild (the modal echoes back the tab
       // the composer just reported).
       if (tab === currentTab) return;
