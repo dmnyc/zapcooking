@@ -1146,7 +1146,7 @@ export async function checkRelayBackups(pubkey: string): Promise<RelayBackupStat
 - Blitz Recovery Tool: https://recover.blitz-wallet.com/ (with third-party disclaimer)
 
 ### SDK Version
-Currently using `@breeztech/breez-sdk-spark@0.6.3`.
+Currently using `@breeztech/breez-sdk-spark@0.32.0`.
 
 Upgraded from 0.4.2 after confirming the event listener pattern works correctly with the newer SDK.
 

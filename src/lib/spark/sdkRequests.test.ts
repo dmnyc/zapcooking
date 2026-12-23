@@ -132,9 +132,13 @@ describe('the pre-send guard on a prepared LNURL payment', () => {
 });
 
 describe('receiving and deposits', () => {
-  it('builds the 0.28 shapes', () => {
+  it('builds the 0.32 shapes', () => {
     expect(bolt11ReceiveRequest(21, 'zap')).toEqual({
-      paymentMethod: { type: 'bolt11Invoice', amountSats: 21, description: 'zap' }
+      paymentMethod: {
+        type: 'bolt11Invoice',
+        amountSats: 21,
+        description: { type: 'memo', memo: 'zap' }
+      }
     });
     expect(claimDepositRequest('t', 0, { fixedSats: 500 })).toEqual({
       txid: 't',

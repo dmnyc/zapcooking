@@ -123,7 +123,14 @@ export function bolt11ReceiveRequest(
   amountSats: number,
   description: string
 ): ReceivePaymentRequest {
-  return { paymentMethod: { type: 'bolt11Invoice', amountSats, description } };
+  // Since 0.32 the description is tagged: plain text (`memo`) or a hash.
+  return {
+    paymentMethod: {
+      type: 'bolt11Invoice',
+      amountSats,
+      description: { type: 'memo', memo: description }
+    }
+  };
 }
 
 export function bitcoinAddressReceiveRequest(): ReceivePaymentRequest {
